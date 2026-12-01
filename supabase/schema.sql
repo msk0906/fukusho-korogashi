@@ -220,7 +220,9 @@ begin
     into cnt, cntn, mn, mx
     from picks k where k.race_id = r;
 
-  if cnt < 2 then
+  if cnt = 0 then
+    decision := 'skip'; note := '二人とも指名なし（見送り・資金は持ち越し）';
+  elsif cnt < 2 then
     decision := 'skip'; note := '締め切りまでに提出しなかった人がいるため見送り（資金は持ち越し）';
   elsif cntn < 2 then
     decision := 'skip'; note := '「今回は見送る」を選んだ人がいるため見送り（資金は持ち越し）';
