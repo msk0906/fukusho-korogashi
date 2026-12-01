@@ -164,6 +164,11 @@ button.small { padding: 2px 8px; font-size: 12px; }
 details.hist { border-top: 1px solid var(--line); padding: 8px 0; }
 details.hist summary { display: flex; justify-content: space-between; gap: 8px; cursor: pointer; list-style: none; }
 details.hist summary::-webkit-details-marker { display: none; }
+/* レース名が長くても1行に収める（入りきらない分は「…」）。グレードの札と右の札は必ず見える */
+details.hist summary { align-items: center; }
+.htitle { display: flex; align-items: center; gap: 5px; min-width: 0; flex: 1; }
+.hname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.htitle .grade { flex-shrink: 0; }
 .tabs { position: fixed; bottom: 0; left: 0; right: 0; display: flex; background: var(--card); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
 .tabs[hidden] { display: none; }
 .tabs button { flex: 1; border: none; border-radius: 0; padding: 14px 0; background: transparent; color: var(--muted); }

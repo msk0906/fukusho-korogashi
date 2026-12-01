@@ -158,13 +158,16 @@ const SPONSORS = ["関西テレビ放送賞", "産経賞", "報知杯", "日刊�
   "京都新聞杯(?=.+ステークス)", "日本経済新聞社賞", "ラジオ日本賞", "東京新聞杯(?=.+ステークス)",
   "KBS京都賞", "ラジオNIKKEI杯", "テレビ西日本賞", "トヨタ賞", "東海テレビ杯", "サンケイスポーツ杯", "スポーツ報知杯",
   "北海道新聞杯", "デイリー杯(?=クイーン)", "中日新聞社杯", "毎日新聞社杯", "京阪杯(?=.+ステークス)"];
-const SPONSOR_RE = new RegExp(`^(${SPONSORS.join("|")})`);
+// 英字で始まる放送局などの冠名（MBS賞・KBS京都賞・UHB賞 など）も外す。CBC賞のように名前そのものなら残る（下の2文字ルール）
+const SPONSOR_RE = new RegExp(`^(${SPONSORS.join("|")}|[A-Za-z]{2,}[^A-Za-z]{0,3}?[賞杯](?=.+(ステークス|カップ|記念|トロフィー|特別|ハンデキャップ)))`);
 function shortName(name) {
   let n = String(name ?? "").trim();
   const cut = n.replace(SPONSOR_RE, "");
   if (cut.length >= 2) n = cut;
   return n
     .replace("アメリカジョッキークラブカップ", "AJCC")
+    .replace("ロイヤルカップ", "RC")
+    .replace("トロフィー", "T")
     .replace("フューチュリティステークス", "FS")
     .replace("ジュベナイルフィリーズ", "JF")
     .replace("マイルチャンピオンシップ", "マイルCS")
@@ -615,7 +618,7 @@ function histRow(r) {
   }
   const late = b?.recorded_late ? ` <span class="badge warn">発走後に記録（${hm(b.recorded_at)}）</span>` : "";
   return `<details class="hist" data-id="${r.id}" ${S.openHist.has(r.id) ? "open" : ""}>
-    <summary><span>${md(r.post_time)} ${esc(shortName(r.name))} ${gradeBadge(r.grade)}</span>${badge}</summary>
+    <summary><span class="htitle"><span class="hname">${md(r.post_time)} ${esc(shortName(r.name))}</span>${gradeBadge(r.grade)}</span>${badge}</summary>
     <div class="muted">${d.decision === "excluded" ? esc(d.note) : `${nums}${money}`}${late}</div>
     ${d.decision === "excluded" ? "" : pickLines(r)}
     ${d.decision !== "excluded" && d.decision !== "match" ? `<p class="muted">${esc(d.note)}</p>` : ""}
