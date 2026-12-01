@@ -1,0 +1,116 @@
+// 検証用（デモ）のデータ。本番のデータベースには一切つながりません。
+// index.html?demo で開くと、app.js がこのファイルを Supabase の代わりに使います。
+// 入力した指名は、このブラウザのメモリにだけ残り、再読み込みすると元に戻ります。
+const H = 3600e3, N = Date.now();
+const iso = (ms) => new Date(ms).toISOString();
+const jstDate = (ms) => new Date(ms).toLocaleDateString("sv-SE", { timeZone: "Asia/Tokyo" });
+// 日本時間で「◯日後の hh:mm」
+function at(daysLater, hh, mm) {
+  const d = jstDate(N + daysLater * 86400e3);
+  return Date.parse(`${d}T${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}:00+09:00`);
+}
+const race = (id, name, grade, venue, no, post, deadline, extra = {}) => ({
+  id, name, grade, venue, race_no: no, post_time: iso(post), deadline: iso(deadline), race_date: jstDate(post),
+  post_time_confirmed: true, course: "芝1800m", odds_fetched_at: iso(N - 0.2 * H), ...extra,
+});
+
+// 指名受付中（2日後）／締切間近（今から40分後に締め切り）／枠順確定前（3日後）
+const races = [
+  race("D1", "デモステークス", "G2", "中山", 11, at(2, 15, 40), at(2, 15, 0)),
+  race("D2", "サンプルカップ", "G3", "阪神", 11, N + 1.5 * H, N + 40 * 60e3),
+  race("D3", "テスト記念", "G1", "中山", 11, at(3, 15, 40), at(3, 15, 0), { post_time_confirmed: false, course: "芝2000m" }),
+  race("R1", "見本賞", "G3", "東京", 11, N + 0.5 * H, N - 0.5 * H),
+  race("P1", "練習ステークス", "G2", "京都", 11, N - 3 * 86400e3, N - 3 * 86400e3 - 0.7 * H),
+  race("P2", "おためし記念", "G3", "東京", 11, N - 10 * 86400e3, N - 10 * 86400e3 - 0.7 * H),
+];
+const NAMES = ["サンプルアロー", "テストブリーズ", "ミホンクラウン", "レイダイヤ", "カリノスター", "ダミーウインド", "イメージボルト", "モックライト"];
+const SEX = ["牡4", "牝3", "牡5", "セ6", "牝4", "牡3", "牡5", "牝5"];
+const WIN = [5.2, 12.0, 1.4, 28.5, 8.9, 15.1, 6.7, 41.3];
+const PMIN = [1.8, 3.1, 1.0, 6.0, 2.5, 3.8, 2.0, 8.1];
+const PMAX = [2.4, 4.5, 1.1, 9.2, 3.3, 5.6, 2.8, 12.0];
+const horses = (rid, numbered) => NAMES.map((n, i) => ({
+  race_id: rid, horse_name: n, number: numbered ? i + 1 : null, waku: numbered ? i + 1 : null,
+  sex_age: SEX[i], jockey: `騎手${"ABCDEFGH"[i]}`,
+  popularity: numbered ? [...WIN].sort((a, b) => a - b).indexOf(WIN[i]) + 1 : null,
+  win_odds: numbered ? WIN[i] : null, place_odds_min: numbered ? PMIN[i] : null, place_odds_max: numbered ? PMAX[i] : null,
+  scratched: false,
+}));
+const top3 = (a, b, c) => [a, b, c].map((n, i) => ({
+  place: i + 1, number: n, waku: n, horse_name: NAMES[n - 1], sex_age: SEX[n - 1], jockey: `騎手${"ABCDEFGH"[n - 1]}`,
+  popularity: i * 2 + 1, win_odds: WIN[n - 1], place_payout: [180, 320, 250][i],
+}));
+
+const ME = "demo-me", BRO = "demo-bro";
+const T = {
+  players: [
+    { user_id: ME, role: "ani", display_name: "あなた", name_set: true },
+    { user_id: BRO, role: "otouto", display_name: "相手", name_set: true },
+  ],
+  races,
+  picks: [
+    { race_id: "D1", user_id: BRO, horse_number: 5, reason: "（デモ）相手の指名は締め切りまで見えません" },
+    { race_id: "R1", user_id: ME, horse_number: 1, reason: "前走の内容が良い" },
+    { race_id: "R1", user_id: BRO, horse_number: 1, reason: "コース実績あり" },
+    { race_id: "P1", user_id: ME, horse_number: 3, reason: "人気でも複勝なら堅い" },
+    { race_id: "P1", user_id: BRO, horse_number: 3, reason: "同じく" },
+    { race_id: "P2", user_id: ME, horse_number: 2, reason: "穴狙い" },
+    { race_id: "P2", user_id: BRO, horse_number: 2, reason: "調子が上向き" },
+  ],
+  bet_settlements: [
+    { race_id: "P2", status: "purchased", outcome: "miss", actual_amount: 10000, planned: 10000, horse_number: 2, post_time: races[5].post_time, recorded_by: BRO, recorded_at: races[5].post_time },
+    { race_id: "P1", status: "purchased", outcome: "hit", actual_amount: 10000, planned: 10000, horse_number: 3, post_time: races[4].post_time, recorded_by: BRO, recorded_at: races[4].post_time, payout: 18000 },
+  ],
+  app_settings: { id: 1, initial_amount: 10000, goal_amount: 100000 },
+  results: [{ race_id: "P1", top3: top3(5, 3, 1) }, { race_id: "P2", top3: top3(1, 7, 4) }],
+  horses: [...horses("D1", true), ...horses("D2", true), ...horses("D3", false), ...horses("R1", true)],
+};
+const RPC = {
+  submission_status: () => races.flatMap((r) => T.players.map((p) => ({
+    race_id: r.id, role: p.role, submitted: T.picks.some((k) => k.race_id === r.id && k.user_id === p.user_id),
+  }))),
+  all_decisions: () => [
+    { race_id: "R1", revealed: true, decision: "match", horse_number: 1, note: "" },
+    { race_id: "P1", revealed: true, decision: "match", horse_number: 3, note: "" },
+    { race_id: "P2", revealed: true, decision: "match", horse_number: 2, note: "" },
+  ],
+  fund_state: () => [{ rolling: 18000, savings: 0, pending_race: null, purchases: 2, hits: 1 }],
+  purchase_preview: () => [{ ok: true, horse_number: 1, planned: 18000, fraction: 0 }],
+};
+const DEMO_MSG = "検証用の画面なので、この操作は保存されません";
+
+function query(table) {
+  let filters = [];
+  const rows = () => { const v = T[table] ?? []; return Array.isArray(v) ? v : [v]; };
+  const run = () => rows().filter((row) => filters.every((f) => f(row)));
+  const b = {
+    select: () => b, order: () => b, limit: () => b,
+    in: (col, vals) => { filters.push((row) => vals.includes(row[col])); return b; },
+    eq: (col, val) => { filters.push((row) => row[col] === val); return b; },
+    single: () => { b._single = true; return b; },
+    upsert: (row) => {
+      if (table === "picks") {
+        T.picks = T.picks.filter((k) => !(k.race_id === row.race_id && k.user_id === row.user_id));
+        T.picks.push({ ...row });
+        return Promise.resolve({ data: null, error: null });
+      }
+      return Promise.resolve({ data: null, error: { message: DEMO_MSG } });
+    },
+    then: (res, rej) => Promise.resolve({ data: b._single ? run()[0] ?? null : run(), error: null }).then(res, rej),
+  };
+  return b;
+}
+
+export function createClient() {
+  return {
+    from: query,
+    rpc: (name) => Promise.resolve(RPC[name] ? { data: RPC[name](), error: null } : { data: null, error: { message: DEMO_MSG } }),
+    auth: {
+      getSession: async () => ({ data: { session: { demo: true } } }),
+      getUser: async () => ({ data: { user: { id: ME } } }),
+      onAuthStateChange: () => {},
+      signInWithPassword: async () => ({ error: null }),
+      signOut: async () => {},
+    },
+    functions: { invoke: async () => ({ data: { message: "（デモ）オッズは更新されません" }, error: null }) },
+  };
+}

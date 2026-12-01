@@ -92,7 +92,7 @@ body {
 .w8 { background: #f06d9c; color: #fff; }
 /* 日にちタブ・競馬場ボタン */
 .datetabs { display: flex; border-bottom: 1px solid var(--line); margin-bottom: 10px; }
-.datetabs button { flex: 1; border: none; border-radius: 0; background: none; padding: 10px 0; font-weight: 700; color: var(--muted); border-bottom: 3px solid transparent; }
+.datetabs button { flex: 1; border: none; border-radius: 0; background: none; padding: 10px 0; font-size: 13px; font-weight: 700; color: var(--muted); border-bottom: 3px solid transparent; }
 .datetabs button.on { color: var(--text); border-bottom-color: var(--accent); }
 .datetabs .sat { color: #3b7be0; }
 .datetabs .sun { color: #e04848; }
@@ -168,3 +168,4 @@ details.hist summary::-webkit-details-marker { display: none; }
 .tabs[hidden] { display: none; }
 .tabs button { flex: 1; border: none; border-radius: 0; padding: 14px 0; background: transparent; color: var(--muted); }
 .tabs button.on { color: var(--accent); font-weight: 700; }
+.demo-bar { position: sticky; top: 0; z-index: 50; background: #f5d10f; color: #3d2a08; font-size: 12px; font-weight: 700; text-align: center; padding: 5px 8px; }

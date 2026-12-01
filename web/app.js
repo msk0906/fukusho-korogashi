@@ -1,5 +1,9 @@
 // 複勝ころがし 画面の動き
-import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
+// index.html?demo で開くと検証用（デモ）。本番のデータベースにはつながらず、demo.js の見本データを使う
+const DEMO = new URLSearchParams(location.search).has("demo");
+const { createClient } = DEMO
+  ? await import("./demo.js")
+  : await import("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm");
 
 const app = document.getElementById("app");
 const tabs = document.getElementById("tabs");
@@ -8,7 +12,10 @@ const logoutBox = document.getElementById("logout");
 const help = document.getElementById("help");
 const cfg = window.APP_CONFIG || {};
 
-if (!cfg.SUPABASE_URL || !cfg.SUPABASE_KEY) {
+if (DEMO) {
+  document.title = "【検証用】複勝ころがし";
+  document.body.insertAdjacentHTML("afterbegin", `<div class="demo-bar">検証用の画面です（見本データ・本番には保存されません。再読み込みで元に戻ります）</div>`);
+} else if (!cfg.SUPABASE_URL || !cfg.SUPABASE_KEY) {
   app.innerHTML = `<section class="card"><p class="error">接続先（config.js）が設定されていません。マニュアルの手順を確認してください。</p></section>`;
   throw new Error("config missing");
 }
@@ -35,7 +42,11 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const yen = (n) => Math.round(n ?? 0).toLocaleString("ja-JP") + "円";
 const tz = { timeZone: "Asia/Tokyo" };
 const hm = (iso) => new Date(iso).toLocaleTimeString("ja-JP", { ...tz, hour: "2-digit", minute: "2-digit" });
-const md = (iso) => new Date(iso).toLocaleDateString("ja-JP", { ...tz, month: "numeric", day: "numeric", weekday: "short" });
+// 日付はすべて yyyy/mm/dd(曜) で表示
+const WD = "日月火水木金土";
+const ymdOf = (d) => { const [y, m, dd] = d.split("-"); return `${y}/${m}/${dd}`; };            // "2026-12-05" → "2026/12/05"
+const wdOf = (d) => WD[new Date(`${d}T12:00:00Z`).getUTCDay()];
+const md = (iso) => { const d = new Date(iso).toLocaleDateString("sv-SE", tz); return `${ymdOf(d)}(${wdOf(d)})`; };
 const mdhm = (iso) => `${md(iso)} ${hm(iso)}`;
 const now = () => Date.now();
 const t = (iso) => new Date(iso).getTime();
@@ -43,9 +54,8 @@ const byPost = (a, b) => t(a.post_time) - t(b.post_time);
 const todayJst = () => new Date().toLocaleDateString("sv-SE", tz);   // 例 2026-12-05
 // 日にちタブの表示（例 12/5(土)。土曜は青、日曜は赤）
 function dayLabel(d) {
-  const dt = new Date(`${d}T12:00:00+09:00`);
-  const w = "日月火水木金土"[dt.getDay()];
-  return `${dt.getMonth() + 1}/${dt.getDate()}<span class="${w === "土" ? "sat" : w === "日" ? "sun" : ""}">(${w})</span>`;
+  const w = wdOf(d);
+  return `${ymdOf(d)}<span class="${w === "土" ? "sat" : w === "日" ? "sun" : ""}">(${w})</span>`;
 }
 
 // 枠番が保存されていないときの計算（JRAの枠順の決め方）
@@ -116,11 +126,30 @@ function raceStatus(r) {
 }
 const stTag = (r) => `<span class="st" data-st="${r.id}"></span>`;
 const stDot = (r) => `<span class="sdot" data-sdot="${r.id}"></span>`;
-// 枠順の発表日（レースの前日10時頃）
-function drawDay(raceDate) {
-  const dt = new Date(`${raceDate}T12:00:00+09:00`);
-  dt.setDate(dt.getDate() - 1);
-  return `${dt.getMonth() + 1}/${dt.getDate()}(${"日月火水木金土"[dt.getDay()]}) 10時頃`;
+// 枠順（馬番）の発表日時。JRA公式FAQ「出馬表はいつごろ発表されるのですか？」のとおり
+//  (1) 木曜14時すぎ：桜花賞・皐月賞・天皇賞（春・秋）・オークス・日本ダービー・宝塚記念・菊花賞・ジャパンC・チャンピオンズC（＋2026年のホープフルS）
+//  (2) 金曜9時すぎ：フェブラリーS・高松宮記念・大阪杯・NHKマイルC・ヴィクトリアマイル・安田記念・スプリンターズS・秋華賞・エリザベス女王杯・マイルCS・阪神JF・朝日杯FS
+//  (3) その他の土日の重賞：金曜10時すぎ（同じ週に(2)のGIがあれば9時すぎ）。月曜の重賞（3日間開催）は土曜10時すぎ
+//  有馬記念：木曜18時30分ごろ 公開抽選。年始や代替開催などは異なる場合があります
+const DRAW_THU = ["桜花賞", "皐月賞", "天皇賞", "オークス", "優駿牝馬", "日本ダービー", "東京優駿", "宝塚記念", "菊花賞", "ジャパンカップ", "チャンピオンズカップ", "ホープフル"];
+const DRAW_FRI9 = ["フェブラリー", "高松宮記念", "大阪杯", "NHKマイル", "ヴィクトリアマイル", "安田記念", "スプリンターズ", "秋華賞", "エリザベス女王杯", "マイルチャンピオンシップ", "阪神ジュベナイルフィリーズ", "朝日杯フューチュリティ"];
+const nameHas = (r, list) => list.some((k) => String(r.name ?? "").includes(k));
+function shiftDate(d, days) {
+  const dt = new Date(`${d}T12:00:00Z`);
+  dt.setUTCDate(dt.getUTCDate() + days);
+  return dt.toISOString().slice(0, 10);
+}
+const dayBefore = (d, wd) => shiftDate(d, -((new Date(`${d}T12:00:00Z`).getUTCDay() - wd + 7) % 7 || 7));   // その週の◯曜日（前）
+function drawInfo(r) {
+  const d = r.race_date;
+  const at = (day, time, note = "") => `${ymdOf(day)}(${wdOf(day)}) ${time}${note}`;
+  if (String(r.name ?? "").includes("有馬記念")) return at(dayBefore(d, 4), "18:30ごろ", "（公開抽選）");
+  if (nameHas(r, DRAW_THU)) return at(dayBefore(d, 4), "14:00すぎ");
+  if (nameHas(r, DRAW_FRI9)) return at(dayBefore(d, 5), "9:00すぎ");
+  if (wdOf(d) === "月") return at(dayBefore(d, 6), "10:00すぎ");
+  const fri = dayBefore(d, 5);
+  const g1SameWeek = D().races.some((x) => nameHas(x, DRAW_FRI9) && x.race_date > fri && x.race_date <= shiftDate(fri, 3));
+  return at(fri, g1SameWeek ? "9:00すぎ" : "10:00すぎ");
 }
 const raceTitle = (r) => `${esc(r.name)} ${gradeBadge(r.grade)}`;
 
@@ -301,7 +330,7 @@ function renderPick() {
     body = `<div class="box gray"><b>対象外</b><br>${esc(dec.note)}</div>`;
   } else if (!numbered.length || !confirmed) {
     body = `<div class="box gray">${hs.length ? `<span class="st-inline">${stTag(r)}</span>出走予定馬（${confirmed ? "" : "特別登録 "}${hs.length}頭${r.full_gate ? ` ／ フルゲート ${r.full_gate}頭` : ""}）` : "馬番はまだ発表されていません。"}<br>
-      <span class="muted">指名は、枠順（馬番）がこのアプリに反映されてからできます（土曜のレースは金曜10時頃、日曜のレースは土曜10時頃に発表。反映は最大2時間ほど後）。</span></div>
+      <span class="muted">指名は、枠順（馬番）がこのアプリに反映されてからできます（このレースの枠順の発表は ${drawInfo(r)}。反映は発表の15〜30分ほど後）。</span></div>
       ${hs.length ? `<div class="entries">${hs.map((h) => `<div class="erow"><span class="no none">－</span><span><span class="hn">${esc(h.horse_name)}</span><small>${esc(horseSub(h))}</small></span></div>`).join("")}</div>
         ${hs.some((h) => h.jockey) ? "" : `<p class="muted">騎手・性別・馬齢は、木曜の出馬表の発表後に表示されます。</p>`}` : ""}`;
   } else {
@@ -335,7 +364,7 @@ function renderPick() {
       <div class="horse muted" style="cursor:default"><span></span><span>馬番</span><span>馬名 / 性齢・騎手</span><span class="od">単勝<small>複勝</small></span></div>
       ${rows}
       <label class="field">理由（必須・相手が納得できるように短く）
-        <textarea id="reason" data-id="${r.id}" maxlength="200"${esc(reason)}</textarea>
+        <textarea id="reason" data-id="${r.id}" maxlength="200">${esc(reason)}</textarea>
       </label>
       <p class="error" id="perr"></p>
       <div class="row">
@@ -348,7 +377,7 @@ function renderPick() {
   return `${chips}
     <section class="card">
       <h2>${raceTitle(r)} ${stTag(r)}</h2>
-      ${numbered.length && confirmed ? "" : `<div class="muted">枠順の発表 ${drawDay(r.race_date)}</div>`}
+      ${numbered.length && confirmed ? "" : `<div class="muted">枠順の発表 ${drawInfo(r)}</div>`}
       <div class="muted">${md(r.post_time)} ${esc(r.venue)}${r.race_no}R ・ 発走 ${confirmed ? hm(r.post_time) : "未定"}${field && confirmed ? ` ・ ${field}頭` : ""}${r.course ? ` ・ ${esc(r.course)}` : ""}</div>
       ${confirmed
         ? `<div class="deadline">締め切り ${hm(r.deadline)} まで <span class="cd" data-to="${r.deadline}"></span></div>
@@ -363,7 +392,8 @@ function revealRaces() {
   return D().races.filter((r) => {
     const d = decisionOf(r.id);
     const b = betOf(r.id);
-    return d?.revealed && (t(r.post_time) > now() - 3 * 86400e3 || (b && b.outcome === "pending"));
+    // 今日以降のレースと、まだやること（購入・結果待ち）があるレースだけ。終わったレースは「記録」へ
+    return d?.revealed && (r.race_date >= todayJst() || needsAction(r) || (b && b.outcome === "pending"));
   }).sort((a, b) => (needsAction(b) - needsAction(a)) || byPost(b, a));  // やることがあるレースを上に、新しい順
 }
 
