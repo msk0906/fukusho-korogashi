@@ -10,6 +10,7 @@ const tabs = document.getElementById("tabs");
 const who = document.getElementById("who");
 const logoutBox = document.getElementById("logout");
 const help = document.getElementById("help");
+const chBadge = document.getElementById("chbadge");
 const cfg = window.APP_CONFIG || {};
 
 if (DEMO) {
@@ -20,6 +21,7 @@ if (DEMO) {
   throw new Error("config missing");
 }
 const sb = createClient(cfg.SUPABASE_URL, cfg.SUPABASE_KEY);
+const fx = await import("./fx.js?v=20261203d");
 
 // ---------- 状態 ----------
 const S = {
@@ -32,6 +34,7 @@ const S = {
   naming: false, // 表示名の入力画面を出しているか
   editInit: false, // 初期資金を編集中か
   openHist: new Set(), // 記録画面で開いている行（自動更新で閉じないように）
+  gradeFilter: (() => { try { return localStorage.getItem("gradeFilter") || "all"; } catch { return "all"; } })(),  // 記録の絞り込み
   busy: false,
 };
 const ROLES = ["ani", "otouto"];
@@ -305,6 +308,7 @@ function showLogin(msg = "") {
   tabs.hidden = true;
   who.textContent = "";
   logoutBox.textContent = "";
+  chBadge.hidden = true;
   app.innerHTML = `
     <section class="card">
       <h2>ログイン</h2>
@@ -336,11 +340,47 @@ function render() {
   const hg = document.getElementById("helpgoal");   // 使い方の目標金額を設定に合わせる
   if (hg && D()?.settings?.goal_amount) hg.textContent = yen(D().settings.goal_amount);
   tabs.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.tab === S.tab));
+  const chNo = D()?.timeline?.challenges?.length || 1;   // ヘッダーの「n回目の挑戦中！」
+  chBadge.textContent = chNo === 1 ? "初挑戦中！" : `${chNo}回目の挑戦中！`;
+  chBadge.hidden = false;
   if (S.tab === "pick") app.innerHTML = renderPick();
   else if (S.tab === "reveal") { app.innerHTML = renderReveal(); fillPreviews(); }
   else app.innerHTML = renderRecord();
   tick();
+  maybeFx();
 }
+
+// ---------- 演出（一度だけ）：目標達成 → 発表の意見一致／割れた の順に、1つずつ ----------
+function maybeFx() {
+  if (fx.fxOpen() || S.naming || !help.hidden) return;
+  const f = D().fund, goal = D().settings.goal_amount, total = f.rolling + f.savings;
+  const chs = D().timeline.challenges, ch = chs[chs.length - 1];
+  const goalKey = `goal:${chs.length}:${goal}`;
+  if (f.purchases > 0 && total >= goal && !fx.seen(goalKey)) {
+    fx.markSeen(goalKey);
+    const first = D().bets.filter((b) => b.status === "purchased" && (!ch.start || t(b.post_time) > t(ch.start)))
+      .sort((a, b) => t(a.post_time) - t(b.post_time))[0];
+    const from = ch.start ? t(ch.start) : first ? t(first.post_time) : now();
+    return fx.playGoal({ chNo: chs.length, amount: total, goal, maxKoro: ch.maxKoro,
+                         days: Math.max(1, Math.ceil((now() - from) / 86400e3)) }, maybeFx);
+  }
+  if (S.tab !== "reveal") return;
+  for (const r of revealRaces()) {
+    const key = `rv:${r.id}`;
+    if (fx.seen(key)) continue;
+    const d = decisionOf(r.id);
+    const title = esc(shortName(r.name));
+    if (d.decision === "match") {
+      fx.markSeen(key);
+      return fx.playMatch({ title, number: d.horse_number, horse: esc(horseName(r.id, d.horse_number) || "") }, maybeFx);
+    }
+    // 二人とも馬を選んで、別々だったときだけ
+    const nums = picksOf(r.id).map((p) => p.horse_number);
+    fx.markSeen(key);
+    if (nums.length === 2 && nums.every((n) => n != null) && nums[0] !== nums[1]) return fx.playSplit({ title }, maybeFx);
+  }
+}
+if (DEMO) window.__fx = fx;   // 検証用：演出をその場で再生できるように
 
 // ---------- 1. 指名画面 ----------
 function openRaces() {
@@ -761,12 +801,13 @@ function renderRecord() {
   const hist = D().races
     .filter((r) => decisionOf(r.id)?.revealed || (decisionOf(r.id)?.decision === "excluded" && t(r.deadline) < now()))
     .sort((a, b) => byPost(b, a));
+  const shown = hist.filter((r) => S.gradeFilter === "all" || gradeNo(r.grade) === S.gradeFilter);
 
   return `<section class="card">
       <div class="muted">現在の資金${D().restarts.length ? ` <span class="badge info">第${chNo}回挑戦</span>` : ""}</div>
       <div class="big">${yen(total)}</div>
       <div class="muted">転がし中 ${yen(f.rolling)} ＋ 端数貯金 ${yen(f.savings)}${pendingRace ? `<br>（${esc(shortName(pendingRace.name))} の結果待ち）` : ""}</div>
-      ${streak > 0 ? `<div class="koro-banner">${streak}コロ成功中！</div>` : ""}
+      ${fx.snowRun(streak)}
       <div class="goal-line">${remain > 0 ? `目標 ${yen(goal)} まで <b>あと ${yen(remain)}</b>` : `<b>目標 ${yen(goal)} 達成！</b>`}</div>
       <div class="bar"><div style="width:${pct}%"></div></div>
       ${initBlock}
@@ -788,9 +829,21 @@ function renderRecord() {
     ${challengesCard(f, pendingRace)}
     <section class="card">
       <h2>これまでのレース</h2>
-      ${hist.length ? hist.map(histRow).join("") : `<p class="muted">まだ記録はありません。</p>`}
+      ${gradeChips(hist)}
+      ${shown.length ? shown.map(histRow).join("") : `<p class="muted">${hist.length ? "このグレードのレースはまだありません。" : "まだ記録はありません。"}</p>`}
       <p class="muted">各行を押すと、二人の指名と理由が見られます。</p>
     </section>`;
+}
+
+// グレードの番号（J・GⅠ などの障害も同じ番号にまとめる）
+const gradeNo = (grade) => String(grade ?? "").match(/G\s*([123])/)?.[1] ?? null;
+// 記録「これまでのレース」の絞り込み（すべて・GⅠ・GⅡ・GⅢ）。選んだものはこの端末に覚えておく
+function gradeChips(hist) {
+  const keys = [["all", "すべて"], ["1", "GⅠ"], ["2", "GⅡ"], ["3", "GⅢ"]];
+  return `<div class="gchips">${keys.map(([k, label]) => {
+    const n = k === "all" ? hist.length : hist.filter((r) => gradeNo(r.grade) === k).length;
+    return `<button class="gchip g-${k}${S.gradeFilter === k ? " on" : ""}" data-act="gradefilter" data-id="${k}">${label} <span class="n">${n}</span></button>`;
+  }).join("")}</div>`;
 }
 
 function histRow(r) {
@@ -1028,6 +1081,11 @@ document.addEventListener("click", async (e) => {
       try { await loadAll(); } catch (e) { console.error(e); }
       S.refreshing = false;
       return render();
+    case "gradefilter":
+      S.gradeFilter = id;
+      try { localStorage.setItem("gradeFilter", S.gradeFilter); } catch { /* 覚えられなくても絞り込みはできる */ }
+      render();
+      break;
     case "editgoal":
       S.editGoal = true;
       return render();
