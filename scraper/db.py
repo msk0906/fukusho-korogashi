@@ -54,5 +54,13 @@ def update(table: str, params: dict, values: dict) -> None:
     ))
 
 
+def update_returning(table: str, params: dict, values: dict) -> list[dict]:
+    """条件に合う行だけ更新し、更新できた行を返す（同時実行の取り合い防止に使う）。"""
+    return _check(requests.patch(
+        f"{URL}/{table}", params=params, data=json.dumps(values, default=str),
+        headers=_headers({"Prefer": "return=representation"}), timeout=30,
+    )).json()
+
+
 def delete(table: str, params: dict) -> None:
     _check(requests.delete(f"{URL}/{table}", params=params, headers=_headers(), timeout=30))

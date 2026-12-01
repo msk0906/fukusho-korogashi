@@ -20,8 +20,10 @@ insert into public.app_settings (id) values (1) on conflict do nothing;
 create table if not exists public.players (
   user_id      uuid primary key references auth.users(id) on delete cascade,
   role         text not null unique check (role in ('ani', 'otouto')),
-  display_name text not null
+  display_name text not null,
+  name_set     boolean not null default false   -- 表示名を自分で決めたか
 );
+alter table public.players add column if not exists name_set boolean not null default false;
 
 -- レース（JRAの重賞）。id は JRA のレース番号（20桁）です。
 create table if not exists public.races (
@@ -38,15 +40,18 @@ create table if not exists public.races (
   card_cname      text,                          -- JRAの出馬表ページの場所
   odds_cname      text,                          -- JRAのオッズページの場所
   odds_fetched_at timestamptz,                   -- オッズを取得した時刻
+  odds_claimed_at timestamptz,                   -- オッズを取りに行き始めた時刻（5分ルール用）
   card_fetched_at timestamptz,
   updated_at      timestamptz not null default now()
 );
+alter table public.races add column if not exists odds_claimed_at timestamptz;
 
 -- 出走馬（出馬表）
 create table if not exists public.horses (
   race_id        text not null references public.races(id) on delete cascade,
   horse_name     text not null,
   number         int,                            -- 馬番（発表前は空）
+  waku           int,                            -- 枠番（1〜8）
   jockey         text,
   popularity     int,
   win_odds       numeric,
@@ -55,6 +60,7 @@ create table if not exists public.horses (
   scratched      boolean not null default false, -- 出走取消・競走除外
   primary key (race_id, horse_name)
 );
+alter table public.horses add column if not exists waku int;
 
 -- 指名（相手には公開まで見えない）
 create table if not exists public.picks (
@@ -391,6 +397,24 @@ begin
   return '記録を取り消しました';
 end $$;
 
+-- 表示名の変更（自分の分だけ。1〜10文字。相手と同じ名前は不可）
+create or replace function public.set_display_name(p_name text)
+returns text
+language plpgsql security definer set search_path = public as $$
+declare
+  n text := btrim(coalesce(p_name, ''));
+begin
+  if not is_player() then raise exception '利用者として登録されていません'; end if;
+  if char_length(n) not between 1 and 10 then
+    raise exception '表示名は1〜10文字にしてください';
+  end if;
+  if exists (select 1 from players where display_name = n and user_id <> auth.uid()) then
+    raise exception '相手と同じ名前は使えません';
+  end if;
+  update players set display_name = n, name_set = true where user_id = auth.uid();
+  return n;
+end $$;
+
 -- ---------------------------------------------------------------------
 -- 5. 見てよい範囲のルール（RLS：行単位のアクセス制限）
 -- ---------------------------------------------------------------------
@@ -458,5 +482,6 @@ grant execute on function
   public.is_player(), public.is_revealed(text), public.submission_status(),
   public.race_decision(text), public.all_decisions(), public.fund_state(),
   public.purchase_preview(text), public.confirm_purchase(text, int),
-  public.mark_not_purchased(text), public.undo_bet(text)
+  public.mark_not_purchased(text), public.undo_bet(text),
+  public.set_display_name(text)
   to authenticated;

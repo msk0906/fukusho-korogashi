@@ -4,6 +4,8 @@ import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 const app = document.getElementById("app");
 const tabs = document.getElementById("tabs");
 const who = document.getElementById("who");
+const logoutBox = document.getElementById("logout");
+const help = document.getElementById("help");
 const cfg = window.APP_CONFIG || {};
 
 if (!cfg.SUPABASE_URL || !cfg.SUPABASE_KEY) {
@@ -19,6 +21,8 @@ const S = {
   pickRace: null,
   draft: {},     // 入力途中の理由（自動更新で消えないように保存）
   sel: {},       // 選択途中の馬番
+  oddsMsg: {},   // 「オッズ更新」ボタンの結果メッセージ
+  naming: false, // 表示名の入力画面を出しているか
   busy: false,
 };
 const ROLES = ["ani", "otouto"];
@@ -34,6 +38,16 @@ const mdhm = (iso) => `${md(iso)} ${hm(iso)}`;
 const now = () => Date.now();
 const t = (iso) => new Date(iso).getTime();
 const byPost = (a, b) => t(a.post_time) - t(b.post_time);
+const todayJst = () => new Date().toLocaleDateString("sv-SE", tz);   // 例 2026-12-05
+
+// 枠番が保存されていないときの計算（JRAの枠順の決め方）
+function wakuOf(number, field) {
+  if (number == null || field <= 0) return null;
+  if (field <= 8) return number;
+  const base = Math.floor(field / 8), small = 8 - (field % 8);
+  if (number <= small * base) return Math.floor((number - 1) / base) + 1;
+  return small + Math.floor((number - small * base - 1) / (base + 1)) + 1;
+}
 
 async function q(promise) {
   const { data, error } = await promise;
@@ -90,15 +104,38 @@ async function start() {
   }
   const me = D().players.find((p) => p.user_id === D().uid);
   if (!me) return showNotPlayer();
-  who.innerHTML = `${esc(me.display_name)}<button class="small" data-act="logout">ログアウト</button>`;
+  who.innerHTML = `<button class="name" data-act="rename" title="表示名を変更">${esc(me.display_name)}</button>`;
+  logoutBox.innerHTML = `<button class="small" data-act="logout">ログアウト</button>`;
+  if (me.name_set === false) return showNameSetup(false);   // 初回ログイン：表示名を決める
   tabs.hidden = false;
   if (!S.tab) S.tab = defaultTab();
   render();
 }
 
+// 表示名を決める画面（初回ログイン時、または右上の名前をタップしたとき）
+function showNameSetup(canCancel) {
+  S.naming = true;
+  tabs.hidden = true;
+  const me = D().players.find((p) => p.user_id === D().uid);
+  app.innerHTML = `
+    <section class="card">
+      <h2>${canCancel ? "表示名を変更" : "表示名を決めてください"}</h2>
+      <p class="muted">提出状況や発表画面で、相手にこの名前で表示されます。${canCancel ? "" : "あとから右上の名前をタップして変更できます。"}</p>
+      <label class="field">表示名（1〜10文字）
+        <input id="dname" type="text" maxlength="10" value="${esc(me?.name_set ? me.display_name : "")}" placeholder="例：まさき">
+      </label>
+      <p class="error" id="nerr"></p>
+      <div class="row">
+        <button class="primary" data-act="savename">決定</button>
+        ${canCancel ? `<button data-act="cancelname">やめる</button>` : ""}
+      </div>
+    </section>`;
+}
+
 function showLogin(msg = "") {
   tabs.hidden = true;
   who.textContent = "";
+  logoutBox.textContent = "";
   app.innerHTML = `
     <section class="card">
       <h2>ログイン</h2>
@@ -126,6 +163,7 @@ function defaultTab() {
 
 // ---------- 画面の振り分け ----------
 function render() {
+  if (S.naming) return;
   tabs.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.tab === S.tab));
   if (S.tab === "pick") app.innerHTML = renderPick();
   else if (S.tab === "reveal") { app.innerHTML = renderReveal(); fillPreviews(); }
@@ -173,11 +211,12 @@ function renderPick() {
     const reason = S.draft[r.id] !== undefined ? S.draft[r.id] : mine?.reason ?? "";
     const rows = numbered.map((h) => {
       const on = selected === h.number;
+      const waku = h.waku ?? wakuOf(h.number, numbered.length);
       const sub = [h.jockey, h.popularity ? `${h.popularity}番人気` : "", h.scratched ? "取消・除外" : ""].filter(Boolean).join(" / ");
       const place = h.place_odds_min != null ? `複 ${h.place_odds_min}-${h.place_odds_max}` : "";
       return `<label class="horse ${on ? "sel" : ""} ${h.scratched ? "scr" : ""}">
         <input type="radio" name="hn" value="${h.number}" data-act="sel" data-id="${r.id}" ${on ? "checked" : ""} ${h.scratched ? "disabled" : ""}>
-        <span class="no">${h.number}</span>
+        <span class="no ${waku ? `w${waku}` : ""}" title="${waku ? `${waku}枠` : ""}">${h.number}</span>
         <span>${esc(h.horse_name)}<small>${esc(sub)}</small></span>
         <span class="od">${h.win_odds ?? "-"}<small>${place}</small></span>
       </label>`;
@@ -185,9 +224,16 @@ function renderPick() {
     const mineText = mine
       ? `<div class="box ok">あなたの提出：${mine.horse_number == null ? "今回は見送る" : `${mine.horse_number}番 ${esc(horseName(r.id, mine.horse_number))}`}<br><span class="muted">締め切り（${hm(r.deadline)}）までは何度でも変更できます。二人の指名は締め切りの時刻に公開されます</span></div>`
       : "";
+    const canRefresh = r.race_date === todayJst() && t(r.post_time) > now();
     body = `
-      <p class="notice">オッズ取得：${r.odds_fetched_at ? mdhm(r.odds_fetched_at) : "まだ"}<br>
-        最新のオッズは<a href="${JRA_URL}" target="_blank" rel="noopener">JRA公式サイト</a>で確認してください</p>
+      <div class="notice">
+        <div class="odds-line">
+          <span>オッズ取得：${r.odds_fetched_at ? mdhm(r.odds_fetched_at) : "まだ"}</span>
+          ${canRefresh ? `<button class="small" data-act="refreshodds" data-id="${r.id}">オッズ更新</button>` : ""}
+        </div>
+        ${S.oddsMsg[r.id] ? `<div>${esc(S.oddsMsg[r.id])}</div>` : ""}
+        最新のオッズは<a href="${JRA_URL}" target="_blank" rel="noopener">JRA公式サイト</a>で確認してください
+      </div>
       <div class="horse muted" style="cursor:default"><span></span><span>番</span><span>馬名 / 騎手 / 人気</span><span class="od">単勝<small>複勝</small></span></div>
       ${rows}
       <label class="field">理由（必須・相手が納得できるように短く）
@@ -471,6 +517,59 @@ document.addEventListener("click", async (e) => {
   if (!b || b.dataset.act === "sel") return;
   const id = b.dataset.id;
   switch (b.dataset.act) {
+    case "help":
+      help.hidden = false;
+      help.scrollTop = 0;
+      return;
+    case "helpclose":
+      help.hidden = true;
+      return;
+    case "rename":
+      if (S.data) showNameSetup(true);
+      return;
+    case "cancelname":
+      S.naming = false;
+      tabs.hidden = false;
+      return render();
+    case "savename": {
+      const name = val("dname").trim();
+      if (!name) return showErr("nerr", "表示名を入力してください");
+      if (S.busy) return;
+      S.busy = true;
+      try {
+        await q(sb.rpc("set_display_name", { p_name: name }));
+        S.naming = false;
+        await start();
+      } catch (e) {
+        showErr("nerr", friendly(e));
+      } finally {
+        S.busy = false;
+      }
+      return;
+    }
+    case "refreshodds": {
+      if (S.busy) return;
+      S.busy = true;
+      b.disabled = true;
+      b.textContent = "取得中…";
+      try {
+        const { data, error } = await sb.functions.invoke("refresh-odds", { body: { race_id: id } });
+        if (error) {
+          let msg = "";
+          try { msg = (await error.context?.json())?.error ?? ""; } catch { /* 読めないときは下の文言 */ }
+          S.oddsMsg[id] = msg || "オッズを更新できませんでした。少し待ってからもう一度押してください";
+        } else {
+          S.oddsMsg[id] = data?.message || data?.error || "";
+        }
+        await loadAll();
+      } catch (e) {
+        S.oddsMsg[id] = friendly(e);
+      } finally {
+        S.busy = false;
+        render();
+      }
+      return;
+    }
     case "login": {
       const { error } = await sb.auth.signInWithPassword({ email: val("email").trim(), password: val("pw") });
       if (error) return showLogin("メールアドレスかパスワードが違います");
@@ -478,7 +577,7 @@ document.addEventListener("click", async (e) => {
     }
     case "logout":
       await sb.auth.signOut();
-      S.data = null; S.tab = null;
+      S.data = null; S.tab = null; S.naming = false;
       return showLogin();
     case "reload":
       return start();

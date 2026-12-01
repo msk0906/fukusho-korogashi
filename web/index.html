@@ -10,7 +10,11 @@
 <body>
   <header class="top">
     <h1>複勝ころがし</h1>
-    <span id="who"></span>
+    <div class="top-right">
+      <span id="who"></span>
+      <button class="small help-btn" data-act="help">使い方</button>
+      <span id="logout"></span>
+    </div>
   </header>
 
   <main id="app">
@@ -22,6 +26,78 @@
     <button data-tab="reveal">発表</button>
     <button data-tab="record">記録</button>
   </nav>
+
+  <!-- 使い方（「使い方」ボタンで表示） -->
+  <div id="help" class="overlay" hidden>
+    <div class="overlay-inner">
+      <div class="overlay-head">
+        <h2>使い方</h2>
+        <button class="small" data-act="helpclose">閉じる</button>
+      </div>
+
+      <section>
+        <h3>毎週の流れ</h3>
+        <ul>
+          <li>木曜の夕方〜金曜の夜：週末の重賞が自動で登録されます</li>
+          <li>締め切りまで：二人がそれぞれ指名を提出します</li>
+          <li>締め切りの時刻：二人の指名と理由が一斉に公開されます</li>
+          <li>一致したら：弟が馬券を買って「購入完了」を押します</li>
+          <li>レース後：結果が自動で入り、資金が更新されます</li>
+        </ul>
+      </section>
+
+      <section>
+        <h3>指名のしかた</h3>
+        <ul>
+          <li>「指名」画面で馬を1頭選び、理由を書いて「提出」を押します（理由は必須）</li>
+          <li>締め切りまでは、何度でも変更できます</li>
+          <li>相手が何番を選んだかは、締め切りまで見えません（「提出済み／まだ」だけ見えます）</li>
+          <li>買わない方がいいと思ったら「今回は見送る」を押します</li>
+          <li>オッズは15分ごとに自動で更新されます。「オッズ更新」ボタンを押すと、その場で最新にできます（前回から5分以内は更新されません）</li>
+        </ul>
+      </section>
+
+      <section>
+        <h3>締め切り</h3>
+        <ul>
+          <li>基本はレース当日の15時</li>
+          <li>15時30分より前に発走するレースは、発走の1時間前</li>
+          <li>締め切りまでに提出しなかった場合は「見送り」になります</li>
+        </ul>
+      </section>
+
+      <section>
+        <h3>発表・購入</h3>
+        <ul>
+          <li>二人の指名が一致したら「購入：○番の複勝に○円」と表示されます</li>
+          <li>弟は馬券を買ったら「購入完了」を押します（発走後でも押せます。押した時刻が記録に残ります）</li>
+          <li>買わなかったときは「買わなかった」を押します（資金は持ち越し）</li>
+          <li>押し間違えたら「記録を取り消す」（結果が出る前だけ）</li>
+        </ul>
+      </section>
+
+      <section>
+        <h3>ルール</h3>
+        <ul>
+          <li>初期資金10,000円（兄弟で5,000円ずつ）、目標100,000円</li>
+          <li>JRAの重賞のみ。障害レース・出走7頭以下のレースは対象外</li>
+          <li>購入は100円単位。100円未満の端数は「端数貯金」へ</li>
+          <li>見送り・出走取消・競走除外のお金は持ち越し</li>
+        </ul>
+      </section>
+
+      <section>
+        <h3>困ったとき</h3>
+        <ul>
+          <li>最新のオッズは <a href="https://www.jra.go.jp/" target="_blank" rel="noopener">JRA公式サイト</a> で確認してください</li>
+          <li>結果が自動で入らないときは、「発表」画面の「手で入力する」から入力できます</li>
+          <li>表示名は、右上の自分の名前をタップすると変更できます</li>
+        </ul>
+      </section>
+
+      <button data-act="helpclose" style="width:100%;margin-top:12px">閉じる</button>
+    </div>
+  </div>
 
   <script src="config.js"></script>
   <script type="module" src="app.js"></script>

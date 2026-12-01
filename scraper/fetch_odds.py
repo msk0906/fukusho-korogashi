@@ -1,6 +1,8 @@
 """レース当日の人気・オッズを更新する。
 
-動くタイミング：毎日9時〜15時の毎時0分（odds.yml）。今日の重賞がなければ何もしません。
+動くタイミング：毎日9時〜15時45分の15分ごと（odds.yml）。今日の重賞がなければ何もしません。
+5分ルール：前回取りに行ってから5分たっていないレースは取りに行きません
+          （画面の「オッズ更新」ボタンと合わせて、JRAへのアクセスを抑えるため）。
 アクセス数：今日の重賞1レースにつき1回（オッズの入口がまだ分からないときは＋1回）
 """
 from __future__ import annotations
@@ -9,6 +11,20 @@ import datetime as dt
 
 import db
 import jra
+
+COOLDOWN = dt.timedelta(minutes=5)
+
+
+def claim(race_id: str) -> bool:
+    """5分ルールを守れるときだけ「今から取りに行く」印を付ける。"""
+    now_utc = dt.datetime.now(dt.timezone.utc)
+    limit = (now_utc - COOLDOWN).isoformat()
+    rows = db.update_returning(
+        "races",
+        {"id": f"eq.{race_id}", "or": f"(odds_claimed_at.is.null,odds_claimed_at.lt.{limit})", "select": "id"},
+        {"odds_claimed_at": now_utc.isoformat()},
+    )
+    return bool(rows)
 
 
 def main() -> None:
@@ -32,6 +48,9 @@ def main() -> None:
     for r in races:
         if not r["odds_cname"]:
             print(f"  オッズのページがまだありません: {r['name']}")
+            continue
+        if not claim(r["id"]):
+            print(f"  5分以内に取得済みのためスキップ: {r['name']}")
             continue
         rows = jra.parse_odds(jra.get_page("/JRADB/accessO.html", r["odds_cname"]))
         if not rows:

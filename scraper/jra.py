@@ -127,6 +127,28 @@ def _scratched(text: str) -> bool:
     return any(w in text for w in ("取消", "除外"))
 
 
+def _waku_cell(tr) -> int | None:
+    """行の枠番セル（画像の alt「枠1白」など）から枠番を読む。"""
+    img = tr.select_one("td.waku img")
+    if not img:
+        return None
+    m = re.search(r"\d", img.get("alt", ""))
+    return int(m.group()) if m else None
+
+
+def waku_of(number: int | None, field: int) -> int | None:
+    """枠番が読めなかったときの計算（JRAの枠順の決め方）。"""
+    if number is None or field <= 0:
+        return None
+    if field <= 8:
+        return number
+    base, extra = divmod(field, 8)
+    small = 8 - extra                     # 頭数が base の枠の数
+    if number <= small * base:
+        return (number - 1) // base + 1
+    return small + (number - small * base - 1) // (base + 1) + 1
+
+
 def parse_card(soup: BeautifulSoup, race_date: dt.date) -> dict:
     """出馬表ページ：発走時刻・コース・出走馬（馬番・馬名・騎手・単勝・人気）。"""
     post_time = None
@@ -139,11 +161,13 @@ def parse_card(soup: BeautifulSoup, race_date: dt.date) -> dict:
     course = course_el.get_text("", strip=True).replace("コース：", "") if course_el else None
 
     horses = []
+    waku = None
     for td in soup.select("td.horse"):
         tr = td.find_parent("tr")
         name_a = td.select_one("div.name a")
         if not tr or not name_a:
             continue
+        waku = _waku_cell(tr) or waku
         num_td = tr.select_one("td.num")
         number = _int(num_td.get_text()) if num_td else None
         jockey_el = tr.select_one("td.jockey p.jockey")
@@ -152,6 +176,7 @@ def parse_card(soup: BeautifulSoup, race_date: dt.date) -> dict:
         horses.append({
             "horse_name": name_a.get_text(strip=True),
             "number": number,
+            "waku": waku if number is not None else None,
             "jockey": jockey_el.get_text(" ", strip=True) if jockey_el else None,
             "win_odds": _num(odds_el.get_text()) if odds_el else None,
             "popularity": _int(pop_el.get_text()) if pop_el else None,
@@ -168,11 +193,13 @@ def parse_card(soup: BeautifulSoup, race_date: dt.date) -> dict:
 def parse_odds(soup: BeautifulSoup) -> list[dict]:
     """オッズページ：馬番・馬名・騎手・単勝・複勝（下限〜上限）。人気は単勝の低い順。"""
     rows = []
+    waku = None
     for td in soup.select("td.horse"):
         tr = td.find_parent("tr")
         a = td.find("a")
         if not tr or not a:
             continue
+        waku = _waku_cell(tr) or waku     # 同じ枠の2頭目は枠のセルがないので、前の値を使う
         num_td = tr.select_one("td.num")
         tan_td = tr.select_one("td.odds_tan")
         fuku_td = tr.select_one("td.odds_fuku")
@@ -184,6 +211,7 @@ def parse_odds(soup: BeautifulSoup) -> list[dict]:
         rows.append({
             "horse_name": a.get_text(strip=True),
             "number": _int(num_td.get_text()) if num_td else None,
+            "waku": waku,
             "jockey": jockey_td.get_text(" ", strip=True) if jockey_td else None,
             "win_odds": None if scratched else _num(tan_text),
             "place_odds_min": None if scratched else (_num(mn.get_text()) if mn else None),

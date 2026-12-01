@@ -29,8 +29,31 @@ body {
 }
 .top { display: flex; justify-content: space-between; align-items: center; padding: 10px 14px; }
 .top h1 { font-size: 17px; margin: 0; font-weight: 600; }
-#who { font-size: 13px; color: var(--muted); }
-#who button { margin-left: 6px; }
+.top-right { display: flex; align-items: center; gap: 6px; }
+#who button.name { border: none; background: none; padding: 0 2px; font-size: 13px; color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+.help-btn { background: var(--accent-bg); color: var(--accent); border-color: var(--accent); }
+/* 使い方 */
+.overlay { position: fixed; inset: 0; z-index: 20; background: var(--bg); overflow-y: auto; }
+.overlay[hidden] { display: none; }
+.overlay-inner { max-width: 560px; margin: 0 auto; padding: 12px 14px 40px; }
+.overlay-head { display: flex; justify-content: space-between; align-items: center; position: sticky; top: 0; background: var(--bg); padding: 6px 0; }
+.overlay h2 { font-size: 18px; margin: 0; }
+.overlay section { border-top: 1px solid var(--line); padding-top: 8px; margin-top: 10px; }
+.overlay h3 { font-size: 15px; margin: 0 0 4px; }
+.overlay ul { margin: 0; padding-left: 1.2em; font-size: 14px; }
+.overlay li { margin: 2px 0; }
+.overlay a { color: var(--accent); }
+/* 枠番の色 */
+.horse .no { display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 4px; font-weight: 700; }
+.w1 { background: #ffffff; color: #222; box-shadow: inset 0 0 0 1px #bbb; }
+.w2 { background: #222222; color: #fff; box-shadow: inset 0 0 0 1px #777; }
+.w3 { background: #e53935; color: #fff; }
+.w4 { background: #1e5bc6; color: #fff; }
+.w5 { background: #f5d10f; color: #222; }
+.w6 { background: #2e9b47; color: #fff; }
+.w7 { background: #f08c1c; color: #fff; }
+.w8 { background: #f06d9c; color: #fff; }
+.odds-line { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 main { max-width: 560px; margin: 0 auto; padding: 0 10px; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin-bottom: 12px; }
 .card h2 { font-size: 18px; margin: 0 0 2px; }
@@ -51,12 +74,11 @@ small { display: block; color: var(--muted); font-size: 12px; }
 .notice a { color: var(--accent); }
 .horse { display: grid; grid-template-columns: 22px 28px 1fr auto; gap: 6px; align-items: center; padding: 7px 4px; border-top: 1px solid var(--line); cursor: pointer; }
 .horse input { margin: 0; }
-.horse .no { font-weight: 700; text-align: center; }
 .horse .od { text-align: right; font-variant-numeric: tabular-nums; }
 .horse.sel { background: var(--accent-bg); }
 .horse.scr { opacity: .45; cursor: not-allowed; }
 label.field { display: block; margin-top: 10px; font-size: 13px; color: var(--muted); }
-input[type=email], input[type=password], input[type=number], textarea, select {
+input[type=email], input[type=password], input[type=number], input[type=text], textarea, select {
   width: 100%; font: inherit; color: var(--text); background: var(--card);
   border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin-top: 4px;
 }
@@ -83,5 +105,6 @@ details.hist { border-top: 1px solid var(--line); padding: 8px 0; }
 details.hist summary { display: flex; justify-content: space-between; gap: 8px; cursor: pointer; list-style: none; }
 details.hist summary::-webkit-details-marker { display: none; }
 .tabs { position: fixed; bottom: 0; left: 0; right: 0; display: flex; background: var(--card); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
+.tabs[hidden] { display: none; }
 .tabs button { flex: 1; border: none; border-radius: 0; padding: 14px 0; background: transparent; color: var(--muted); }
 .tabs button.on { color: var(--accent); font-weight: 700; }
