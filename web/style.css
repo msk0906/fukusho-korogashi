@@ -114,7 +114,7 @@ small { display: block; color: var(--muted); font-size: 12px; }
 .chip.on { background: var(--accent-bg); color: var(--accent); border-color: var(--accent); }
 .deadline { background: var(--warn-bg); color: var(--warn); border-radius: 8px; padding: 6px 10px; margin: 8px 0; font-weight: 600; }
 .status { display: flex; gap: 6px; margin: 6px 0; flex-wrap: wrap; }
-.badge { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 6px; background: var(--gray-bg); color: var(--muted); }
+.badge { display: inline-block; white-space: nowrap; flex-shrink: 0; font-size: 12px; padding: 1px 8px; border-radius: 6px; background: var(--gray-bg); color: var(--muted); }
 .badge.ok { background: var(--ok-bg); color: var(--ok); }
 .badge.ng { background: var(--ng-bg); color: var(--ng); }
 .badge.warn { background: var(--warn-bg); color: var(--warn); }

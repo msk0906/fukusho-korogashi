@@ -151,7 +151,27 @@ function drawInfo(r) {
   const g1SameWeek = D().races.some((x) => nameHas(x, DRAW_FRI9) && x.race_date > fri && x.race_date <= shiftDate(fri, 3));
   return at(fri, g1SameWeek ? "9:00すぎ" : "10:00すぎ");
 }
-const raceTitle = (r) => `${esc(r.name)} ${gradeBadge(r.grade)}`;
+// 画面に出すレース名は短く（データベースの正式名称はそのまま）
+//  冠名（関西テレビ放送賞・産経賞 など）を外し、ステークス→S、カップ→C、オータムハンデキャップ→AH など
+const SPONSORS = ["関西テレビ放送賞", "産経賞", "報知杯", "日刊スポーツ賞", "サンケイスポーツ賞", "フジテレビ賞", "スポーツニッポン賞",
+  "中日スポーツ賞", "東京中日スポーツ杯", "テレビ東京杯", "夕刊フジ賞", "毎日放送賞", "読売", "農林水産省賞典", "朝日杯(?=セントライト)",
+  "京都新聞杯(?=.+ステークス)", "日本経済新聞社賞", "ラジオ日本賞", "東京新聞杯(?=.+ステークス)"];
+const SPONSOR_RE = new RegExp(`^(${SPONSORS.join("|")})`);
+function shortName(name) {
+  let n = String(name ?? "").trim();
+  const cut = n.replace(SPONSOR_RE, "");
+  if (cut.length >= 2) n = cut;
+  return n
+    .replace("フューチュリティステークス", "FS")
+    .replace("ジュベナイルフィリーズ", "JF")
+    .replace("マイルチャンピオンシップ", "マイルCS")
+    .replace("オータムハンデキャップ", "AH")
+    .replace("ハンデキャップ", "H")
+    .replace("ステークス", "S")
+    .replace(/カップ$/, "C")
+    .replace("カップ", "C");
+}
+const raceTitle = (r) => `${esc(shortName(r.name))} ${gradeBadge(r.grade)}`;
 
 async function loadAll() {
   const user = (await sb.auth.getUser()).data.user;
@@ -308,7 +328,7 @@ function renderPick() {
   const chips = open.length > 1 ? `
     <div class="datetabs">${dates.map((d) => `<button class="${d === S.pickDate ? "on" : ""}" data-act="pickdate" data-id="${d}">${dayLabel(d)}</button>`).join("")}</div>
     <div class="chips">${venues.map((v) => `<button class="chip ${v === S.pickVenue ? "on" : ""}" data-act="pickvenue" data-id="${esc(v)}">${esc(v)}${ofDate.filter((x) => x.venue === v).some(notMine) ? `<span class="dot" title="未提出"></span>` : ""}</button>`).join("")}</div>
-    ${ofVenue.length > 1 ? `<div class="chips">${ofVenue.map((x) => `<button class="chip ${x.id === r.id ? "on" : ""}" data-act="pickrace" data-id="${x.id}">${stDot(x)}${x.race_no}R ${esc(x.name)}${notMine(x) ? `<span class="dot" title="未提出"></span>` : ""}</button>`).join("")}</div>` : ""}`
+    ${ofVenue.length > 1 ? `<div class="chips">${ofVenue.map((x) => `<button class="chip ${x.id === r.id ? "on" : ""}" data-act="pickrace" data-id="${x.id}">${stDot(x)}${x.race_no}R ${esc(shortName(x.name))}${notMine(x) ? `<span class="dot" title="未提出"></span>` : ""}</button>`).join("")}</div>` : ""}`
     : "";
   const confirmed = r.post_time_confirmed !== false;
 
@@ -548,7 +568,7 @@ function renderRecord() {
   return `<section class="card">
       <div class="muted">現在の資金</div>
       <div class="big">${yen(total)}</div>
-      <div class="muted">転がし中 ${yen(f.rolling)} ＋ 端数貯金 ${yen(f.savings)}${pendingRace ? `<br>（${esc(pendingRace.name)} の結果待ち）` : ""}</div>
+      <div class="muted">転がし中 ${yen(f.rolling)} ＋ 端数貯金 ${yen(f.savings)}${pendingRace ? `<br>（${esc(shortName(pendingRace.name))} の結果待ち）` : ""}</div>
       ${streak > 0 ? `<div class="koro-banner">${streak}コロ成功中！</div>` : ""}
       <div class="goal-line">${remain > 0 ? `目標 ${yen(goal)} まで <b>あと ${yen(remain)}</b>` : `<b>目標 ${yen(goal)} 達成！</b>`}</div>
       <div class="bar"><div style="width:${pct}%"></div></div>
@@ -592,7 +612,7 @@ function histRow(r) {
   }
   const late = b?.recorded_late ? ` <span class="badge warn">発走後に記録（${hm(b.recorded_at)}）</span>` : "";
   return `<details class="hist" data-id="${r.id}" ${S.openHist.has(r.id) ? "open" : ""}>
-    <summary><span>${md(r.post_time)} ${esc(r.name)} ${gradeBadge(r.grade)}</span>${badge}</summary>
+    <summary><span>${md(r.post_time)} ${esc(shortName(r.name))} ${gradeBadge(r.grade)}</span>${badge}</summary>
     <div class="muted">${d.decision === "excluded" ? esc(d.note) : `${nums}${money}`}${late}</div>
     ${d.decision === "excluded" ? "" : pickLines(r)}
     ${d.decision !== "excluded" && d.decision !== "match" ? `<p class="muted">${esc(d.note)}</p>` : ""}
