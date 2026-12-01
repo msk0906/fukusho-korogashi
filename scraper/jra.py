@@ -326,4 +326,11 @@ def parse_result(soup: BeautifulSoup) -> dict:
                 "popularity": _int(pop.get_text()) if pop else None,
                 "place_payout": payouts.get(str(n)),
             })
-    return {"place_payouts": payouts, "scratched": scratched, "top3": top3}
+    # このレースのオッズページの入口（発走後は確定オッズが見られる）
+    odds_cname = None
+    for a in soup.find_all("a", onclick=re.compile(r"pw151ou")):
+        m = re.search(r"'(pw151ou[^']+)'", a.get("onclick", ""))
+        if m:
+            odds_cname = m.group(1)
+            break
+    return {"place_payouts": payouts, "scratched": scratched, "top3": top3, "odds_cname": odds_cname}

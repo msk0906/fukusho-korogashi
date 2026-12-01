@@ -38,9 +38,10 @@ def main() -> None:
             print(f"  払戻金がまだ発表されていません: {r['name']}")
             continue
         # 3着以内の馬に、確定した単勝オッズを付ける（オッズページは発走後に確定オッズになる）
-        if r.get("odds_cname") and res["top3"]:
+        odds_cname = res["odds_cname"] or r.get("odds_cname")
+        if odds_cname and res["top3"]:
             try:
-                final = {h["number"]: h["win_odds"] for h in jra.parse_odds(jra.get_page("/JRADB/accessO.html", r["odds_cname"]))}
+                final = {h["number"]: h["win_odds"] for h in jra.parse_odds(jra.get_page("/JRADB/accessO.html", odds_cname))}
                 for h in res["top3"]:
                     h["win_odds"] = final.get(h["number"])
             except Exception as e:  # オッズが取れなくても結果は保存する
