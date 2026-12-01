@@ -1,6 +1,9 @@
 """今週のJRA重賞と出馬表を登録・更新する。
 
-動くタイミング：木曜17時、金曜20時、毎日8時30分・12時（races.yml）
+動くタイミング：毎日7時〜21時45分の15分ごと（races.yml）
+JRAに負担をかけないための決まり：
+  - 出馬表：レース当日と前日は毎回、それより先のレースは3時間に1回だけ取りに行く
+  - 特別レース登録馬：前回から3時間たったときだけ取りに行く（1日5回程度）
 
 1. 出馬表が出ている重賞（木曜16時頃〜）
    → 出馬表から、発走時刻・馬番・枠番・騎手などを登録します。
@@ -13,11 +16,22 @@
 from __future__ import annotations
 
 import datetime as dt
+import os
 
 import db
 import jra
 
 PROVISIONAL_POST = dt.time(15, 40)   # 発走時刻が分かるまでの仮の値
+FAR_INTERVAL = dt.timedelta(hours=3)  # 2日以上先のレースの出馬表を取りに行く間隔
+ENTRY_INTERVAL = dt.timedelta(hours=3)  # 特別レース登録馬を取りに行く間隔（1日5回程度）
+
+
+def recently_fetched(race_ids: list[str]) -> dict[str, dt.datetime]:
+    """出馬表を最後に取得した時刻（レース番号 → 時刻）。"""
+    if not race_ids:
+        return {}
+    rows = db.select("races", {"id": f"in.({','.join(race_ids)})", "select": "id,card_fetched_at"})
+    return {r["id"]: dt.datetime.fromisoformat(r["card_fetched_at"]) for r in rows if r.get("card_fetched_at")}
 
 
 def sync_horses(race_id: str, horses: list[dict]) -> None:
@@ -36,7 +50,14 @@ def register_from_cards(today: dt.date) -> set[str]:
     races = [r for r in jra.parse_grade_races(top) if r["race_date"] >= today]
     print(f"出馬表が出ている重賞（これから）: {len(races)}レース")
     done = set()
+    last = recently_fetched([r["id"] for r in races])
+    now = jra.now_jst()
     for r in races:
+        far = (r["race_date"] - today).days >= 2
+        if far and r["id"] in last and now - last[r["id"]] < FAR_INTERVAL:
+            done.add(r["id"])
+            print(f"  {r['name']}: 3時間以内に取得済み（2日以上先のため）")
+            continue
         card = jra.get_page("/JRADB/accessD.html", r["cname"], post=False)
         info = jra.parse_card(card, r["race_date"])
         if not info["post_time"]:
@@ -93,6 +114,7 @@ def register_from_entries(today: dt.date, skip: set[str]) -> None:
             "course": info["course"],
             "full_gate": info["full_gate"],
             "is_jump": r["is_jump"] or info["is_jump"],
+            "entry_fetched_at": jra.now_jst().isoformat(),
         }], "id")
         sync_horses(r["id"], info["horses"])
         print(f"  （特別登録）{r['race_date']} {r['venue']}{r['race_no']}R {r['name']}（{r['grade']}）"
@@ -100,9 +122,19 @@ def register_from_entries(today: dt.date, skip: set[str]) -> None:
 
 
 def main() -> None:
-    today = jra.now_jst().date()
+    now = jra.now_jst()
+    today = now.date()
     done = register_from_cards(today)
-    register_from_entries(today, done)
+    # 登録馬は1日のうちにほとんど変わらないので、前回から3時間たったときだけ取りに行く
+    # （手動実行のときは、時間に関係なく取りに行く）
+    manual = os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
+    rows = db.select("app_settings", {"id": "eq.1", "select": "entry_checked_at"})
+    checked = rows[0].get("entry_checked_at") if rows else None
+    if manual or not checked or now - dt.datetime.fromisoformat(checked) >= ENTRY_INTERVAL:
+        register_from_entries(today, done)
+        db.update("app_settings", {"id": "eq.1"}, {"entry_checked_at": now.isoformat()})
+    else:
+        print("特別レース登録馬：前回から3時間たっていないため、この回は取りに行きません")
 
 
 if __name__ == "__main__":

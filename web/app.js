@@ -81,7 +81,14 @@ const statusOf = (id) => D().status.filter((s) => s.race_id === id);
 const horsesOf = (id) => D().horses.filter((h) => h.race_id === id).sort((a, b) => (a.number ?? 99) - (b.number ?? 99));
 const horseName = (id, n) => horsesOf(id).find((h) => h.number === n)?.horse_name
   ?? D().results?.find((x) => x.race_id === id)?.top3?.find((h) => h.number === n)?.horse_name ?? "";
-const raceTitle = (r) => `${esc(r.name)}（${esc(r.grade)}）`;
+// グレードのバッジ（GⅠは青、GⅡは赤、GⅢは緑。障害は「J・GⅠ」など）
+function gradeBadge(grade) {
+  const m = String(grade ?? "").match(/(J)?.*?G\s*([123])/);
+  if (!m) return grade ? `<span class="grade">${esc(grade)}</span>` : "";
+  const roman = { 1: "Ⅰ", 2: "Ⅱ", 3: "Ⅲ" }[m[2]];
+  return `<span class="grade g${m[2]}">${m[1] ? "J・" : ""}G${roman}</span>`;
+}
+const raceTitle = (r) => `${esc(r.name)} ${gradeBadge(r.grade)}`;
 
 async function loadAll() {
   const user = (await sb.auth.getUser()).data.user;
@@ -118,7 +125,7 @@ function calcStreak(bets) {
 
 // 3着以内の馬（レース結果）
 function top3Block(raceId) {
-  const res = D().results.find((x) => x.race_id === raceId);
+  const res = (D().results || []).find((x) => x.race_id === raceId);
   if (!res?.top3?.length) return "";
   const rows = res.top3.map((h) => `
     <div class="t3row">
@@ -258,14 +265,15 @@ function renderPick() {
   } else if (!numbered.length || !confirmed) {
     body = `<div class="box gray">${hs.length ? `出走予定馬（${confirmed ? "" : "特別登録 "}${hs.length}頭${r.full_gate ? ` ／ フルゲート ${r.full_gate}頭` : ""}）` : "馬番はまだ発表されていません。"}<br>
       <span class="muted">指名は、枠順（馬番）がこのアプリに反映されてからできます（土曜のレースは金曜10時頃、日曜のレースは土曜10時頃に発表。反映は最大2時間ほど後）。</span></div>
-      ${hs.length ? `<ul class="entries">${hs.map((h) => `<li><span>${esc(h.horse_name)}${h.jockey ? `<small>${esc(h.jockey)}</small>` : ""}</span><span class="muted">${h.burden_weight ? `${h.burden_weight}kg` : ""}</span></li>`).join("")}</ul>` : ""}`;
+      ${hs.length ? `<ul class="entries">${hs.map((h) => `<li><span>${esc(h.horse_name)}</span><span class="muted">${esc([h.sex_age, h.jockey].filter(Boolean).join(" ・ "))}</span></li>`).join("")}</ul>
+        ${hs.some((h) => h.jockey) ? "" : `<p class="muted">騎手・性別・馬齢は、木曜の出馬表の発表後に表示されます。</p>`}` : ""}`;
   } else {
     const selected = S.sel[r.id] !== undefined ? S.sel[r.id] : mine?.horse_number ?? null;
     const reason = S.draft[r.id] !== undefined ? S.draft[r.id] : mine?.reason ?? "";
     const rows = numbered.map((h) => {
       const on = selected === h.number;
       const waku = h.waku ?? wakuOf(h.number, numbered.length);
-      const sub = [h.jockey, h.popularity ? `${h.popularity}番人気` : "", h.scratched ? "取消・除外" : ""].filter(Boolean).join(" / ");
+      const sub = [h.sex_age, h.jockey, h.popularity ? `${h.popularity}番人気` : "", h.scratched ? "取消・除外" : ""].filter(Boolean).join(" / ");
       const place = h.place_odds_min != null ? `複 ${h.place_odds_min}-${h.place_odds_max}` : "";
       return `<label class="horse ${on ? "sel" : ""} ${h.scratched ? "scr" : ""}">
         <input type="radio" name="hn" value="${h.number}" data-act="sel" data-id="${r.id}" ${on ? "checked" : ""} ${h.scratched ? "disabled" : ""}>
@@ -507,7 +515,7 @@ function histRow(r) {
   }
   const late = b?.recorded_late ? ` <span class="badge warn">発走後に記録（${hm(b.recorded_at)}）</span>` : "";
   return `<details class="hist" data-id="${r.id}" ${S.openHist.has(r.id) ? "open" : ""}>
-    <summary><span>${md(r.post_time)} ${esc(r.name)}</span>${badge}</summary>
+    <summary><span>${md(r.post_time)} ${esc(r.name)} ${gradeBadge(r.grade)}</span>${badge}</summary>
     <div class="muted">${d.decision === "excluded" ? esc(d.note) : `${nums}${money}`}${late}</div>
     ${d.decision === "excluded" ? "" : pickLines(r)}
     ${d.decision !== "excluded" && d.decision !== "match" ? `<p class="muted">${esc(d.note)}</p>` : ""}

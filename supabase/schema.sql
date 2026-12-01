@@ -15,6 +15,7 @@ create table if not exists public.app_settings (
   goal_amount    int not null default 100000
 );
 insert into public.app_settings (id) values (1) on conflict do nothing;
+alter table public.app_settings add column if not exists entry_checked_at timestamptz;  -- 登録馬を最後に確認した時刻
 
 -- 利用者（兄と弟の2人だけ）。Supabaseのログイン利用者と結びつけます。
 create table if not exists public.players (
@@ -65,6 +66,8 @@ create table if not exists public.horses (
 );
 alter table public.horses add column if not exists waku int;
 alter table public.horses add column if not exists burden_weight numeric;   -- 負担重量
+alter table public.horses add column if not exists sex_age text;            -- 性別・馬齢（例「牡5」）
+alter table public.races add column if not exists entry_fetched_at timestamptz;  -- 登録馬を取得した時刻
 
 -- 指名（相手には公開まで見えない）
 create table if not exists public.picks (

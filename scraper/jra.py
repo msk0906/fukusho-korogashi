@@ -231,12 +231,14 @@ def parse_card(soup: BeautifulSoup, race_date: dt.date) -> dict:
         num_td = tr.select_one("td.num")
         number = _int(num_td.get_text()) if num_td else None
         jockey_el = tr.select_one("td.jockey p.jockey")
+        age_el = tr.select_one("td.jockey p.age")          # 例「牡5/黒鹿」→「牡5」
         odds_el = td.select_one("div.odds span.num")
         pop_el = td.select_one("div.odds span.pop_rank")
         horses.append({
             "horse_name": name_a.get_text(strip=True),
             "number": number,
             "waku": waku if number is not None else None,
+            "sex_age": age_el.get_text(strip=True).split("/")[0] if age_el else None,
             "jockey": jockey_el.get_text(" ", strip=True) if jockey_el else None,
             "win_odds": _num(odds_el.get_text()) if odds_el else None,
             "popularity": _int(pop_el.get_text()) if pop_el else None,
@@ -264,6 +266,7 @@ def parse_odds(soup: BeautifulSoup) -> list[dict]:
         tan_td = tr.select_one("td.odds_tan")
         fuku_td = tr.select_one("td.odds_fuku")
         jockey_td = tr.select_one("td.jockey")
+        age_td = tr.select_one("td.age")
         tan_text = tan_td.get_text(strip=True) if tan_td else ""
         scratched = _scratched(tan_text) or _scratched(tr.get_text())
         mn = fuku_td.select_one("span.min") if fuku_td else None
@@ -272,6 +275,7 @@ def parse_odds(soup: BeautifulSoup) -> list[dict]:
             "horse_name": a.get_text(strip=True),
             "number": _int(num_td.get_text()) if num_td else None,
             "waku": waku,
+            "sex_age": age_td.get_text(strip=True) if age_td else None,
             "jockey": jockey_td.get_text(" ", strip=True) if jockey_td else None,
             "win_odds": None if scratched else _num(tan_text),
             "place_odds_min": None if scratched else (_num(mn.get_text()) if mn else None),

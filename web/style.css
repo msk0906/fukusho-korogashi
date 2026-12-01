@@ -54,6 +54,12 @@ body {
 .htable tr:first-child th, .htable tr:first-child td { border-top: none; }
 .htable th { width: 42%; color: var(--muted); font-weight: 400; }
 .hnote { margin: 6px 0 0; font-size: 13px; color: var(--muted); }
+/* グレードのバッジ */
+.grade { display: inline-block; font-size: 11px; font-weight: 700; line-height: 1; padding: 3px 7px; border-radius: 999px; vertical-align: middle; background: var(--gray-bg); color: var(--muted); }
+.grade.g1 { background: #2f5fd0; color: #fff; }
+.grade.g2 { background: #d0342c; color: #fff; }
+.grade.g3 { background: #3e9b3a; color: #fff; }
+.card h2 .grade { font-size: 12px; margin-left: 4px; }
 /* 目標・コロ表示 */
 .goal-line { margin-top: 8px; font-size: 14px; }
 .goal-line b { font-size: 16px; }
