@@ -446,6 +446,19 @@ begin
   return p_amount;
 end $$;
 
+-- 目標金額の変更（1,000円以上・1,000円単位。いつでも）
+create or replace function public.set_goal_amount(p_amount int)
+returns int
+language plpgsql security definer set search_path = public as $$
+begin
+  if not is_player() then raise exception '利用者として登録されていません'; end if;
+  if p_amount is null or p_amount < 1000 or p_amount > 100000000 or p_amount % 1000 <> 0 then
+    raise exception '目標金額は1,000円以上、1,000円単位で入力してください';
+  end if;
+  update app_settings set goal_amount = p_amount where id = 1;
+  return p_amount;
+end $$;
+
 -- ---------------------------------------------------------------------
 -- 5. 見てよい範囲のルール（RLS：行単位のアクセス制限）
 -- ---------------------------------------------------------------------
@@ -514,5 +527,6 @@ grant execute on function
   public.race_decision(text), public.all_decisions(), public.fund_state(),
   public.purchase_preview(text), public.confirm_purchase(text, int),
   public.mark_not_purchased(text), public.undo_bet(text),
-  public.set_display_name(text), public.set_initial_amount(int)
+  public.set_display_name(text), public.set_initial_amount(int),
+  public.set_goal_amount(int)
   to authenticated;

@@ -323,6 +323,7 @@ def parse_result(soup: BeautifulSoup) -> dict:
                 "waku": _waku_cell(tr),
                 "horse_name": horse.get_text(strip=True) if horse else "",
                 "jockey": jockey.get_text(" ", strip=True) if jockey else None,
+                "sex_age": age.get_text(strip=True) if (age := tr.select_one("td.age")) else None,
                 "popularity": _int(pop.get_text()) if pop else None,
                 "place_payout": payouts.get(str(n)),
             })
