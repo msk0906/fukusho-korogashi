@@ -53,6 +53,16 @@ body {
 .w6 { background: #2e9b47; color: #fff; }
 .w7 { background: #f08c1c; color: #fff; }
 .w8 { background: #f06d9c; color: #fff; }
+/* 日にちタブ・競馬場ボタン */
+.datetabs { display: flex; border-bottom: 1px solid var(--line); margin-bottom: 10px; }
+.datetabs button { flex: 1; border: none; border-radius: 0; background: none; padding: 10px 0; font-weight: 700; color: var(--muted); border-bottom: 3px solid transparent; }
+.datetabs button.on { color: var(--text); border-bottom-color: var(--accent); }
+.datetabs .sat { color: #3b7be0; }
+.datetabs .sun { color: #e04848; }
+.chip .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); margin-left: 5px; vertical-align: middle; }
+/* 登録馬の一覧（馬番の発表前） */
+.entries { list-style: none; margin: 8px 0 0; padding: 0; }
+.entries li { display: flex; justify-content: space-between; align-items: center; padding: 6px 2px; border-top: 1px solid var(--line); }
 .odds-line { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 main { max-width: 560px; margin: 0 auto; padding: 0 10px; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin-bottom: 12px; }

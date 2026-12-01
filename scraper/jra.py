@@ -26,6 +26,7 @@ ROMAN = {"Ⅰ": "1", "Ⅱ": "2", "Ⅲ": "3"}
 # 出馬表・オッズ・結果の「入口」ページ
 TOP_CARD = ("/JRADB/accessD.html", "pw01dli00/F3")
 TOP_RESULT = ("/JRADB/accessS.html", "pw01sli00/AF")
+TOP_ENTRY = ("/JRADB/accessT.html", "pw03trl00/29")   # 特別レース登録馬
 
 _last_access = 0.0
 
@@ -121,6 +122,65 @@ def parse_grade_races(soup: BeautifulSoup) -> list[dict]:
             **key_info(key),
         })
     return races
+
+
+def _grade_from_img(img) -> tuple[str | None, bool]:
+    """重賞アイコンから (グレード, 障害かどうか) を返す。重賞でなければ (None, False)。"""
+    if not img:
+        return None, False
+    alt, src = img.get("alt", ""), img.get("src", "").lower()
+    if not re.search(r"_(j?g[123])\.png", src):
+        return None, False                    # リステッドなど
+    grade = alt
+    for k, v in ROMAN.items():
+        grade = grade.replace(k, v)
+    return grade, "jg" in src
+
+
+def parse_entry_list(soup: BeautifulSoup) -> list[dict]:
+    """特別レース登録馬の入口ページから、重賞の一覧を読み取る（出馬表の発表前用）。"""
+    races = []
+    for a in soup.find_all("a", onclick=re.compile(r"pw03tde")):
+        m = re.search(r"'(pw03tde00(\d{2})(\d{2})(\d{2})(\d{2})(\d{8})/[0-9A-F]+)'", a.get("onclick", ""))
+        if not m:
+            continue
+        grade, jump = _grade_from_img(a.select_one("span.grade_icon img"))
+        if not grade:
+            continue
+        cname, venue, kai, nichi, rno, date = m.groups()
+        key = f"{venue}{date[:4]}{kai}{nichi}{rno}{date}"   # 出馬表と同じ形のレース番号
+        name_el = a.find(string=True, recursive=False)
+        races.append({
+            "id": key,
+            "entry_cname": cname,
+            "name": (name_el or "").strip(),
+            "grade": grade,
+            "is_jump": jump,
+            **key_info(key),
+        })
+    return races
+
+
+def parse_entry(soup: BeautifulSoup) -> dict:
+    """特別レース登録馬のページ：登録馬（馬名・負担重量）、コース、フルゲート頭数。"""
+    course_el = soup.select_one("div.cell.course")
+    course = course_el.get_text("", strip=True).replace("コース：", "") if course_el else None
+    full_gate = None
+    for p in soup.select("p.entry_num"):
+        if "出走可能頭数" in p.get_text():
+            full_gate = _int(p.select_one("span.num").get_text() if p.select_one("span.num") else p.get_text())
+    horses = []
+    for td in soup.select("td.horse"):
+        a = td.find("a")
+        if not a:
+            continue
+        w = td.find_next_sibling("td")
+        horses.append({
+            "horse_name": a.get_text(strip=True),
+            "number": None,
+            "burden_weight": _num(w.get_text()) if w else None,
+        })
+    return {"course": course, "full_gate": full_gate, "is_jump": bool(course and "障害" in course), "horses": horses}
 
 
 def _scratched(text: str) -> bool:

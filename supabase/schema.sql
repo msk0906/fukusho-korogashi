@@ -45,6 +45,9 @@ create table if not exists public.races (
   updated_at      timestamptz not null default now()
 );
 alter table public.races add column if not exists odds_claimed_at timestamptz;
+-- 出馬表の発表前（特別登録の段階）は発走時刻が仮の値。確定したら true
+alter table public.races add column if not exists post_time_confirmed boolean not null default true;
+alter table public.races add column if not exists full_gate int;   -- フルゲート（出走可能頭数）
 
 -- 出走馬（出馬表）
 create table if not exists public.horses (
@@ -61,6 +64,7 @@ create table if not exists public.horses (
   primary key (race_id, horse_name)
 );
 alter table public.horses add column if not exists waku int;
+alter table public.horses add column if not exists burden_weight numeric;   -- 負担重量
 
 -- 指名（相手には公開まで見えない）
 create table if not exists public.picks (
@@ -143,6 +147,9 @@ begin
   end if;
   new.user_id := auth.uid();
   new.submitted_at := now();
+  if not coalesce((select post_time_confirmed from races where id = new.race_id), false) then
+    raise exception '出馬表の発表前のため、まだ指名できません';
+  end if;
   if is_revealed(new.race_id) then
     raise exception '締め切りを過ぎたため変更できません';
   end if;

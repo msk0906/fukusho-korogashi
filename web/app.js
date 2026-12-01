@@ -39,6 +39,12 @@ const now = () => Date.now();
 const t = (iso) => new Date(iso).getTime();
 const byPost = (a, b) => t(a.post_time) - t(b.post_time);
 const todayJst = () => new Date().toLocaleDateString("sv-SE", tz);   // 例 2026-12-05
+// 日にちタブの表示（例 12/5(土)。土曜は青、日曜は赤）
+function dayLabel(d) {
+  const dt = new Date(`${d}T12:00:00+09:00`);
+  const w = "日月火水木金土"[dt.getDay()];
+  return `${dt.getMonth() + 1}/${dt.getDate()}<span class="${w === "土" ? "sat" : w === "日" ? "sun" : ""}">(${w})</span>`;
+}
 
 // 枠番が保存されていないときの計算（JRAの枠順の決め方）
 function wakuOf(number, field) {
@@ -182,11 +188,23 @@ function renderPick() {
     return `<section class="card"><p>いま指名できるレースはありません。</p>
       <p class="muted">週末の重賞は金曜の夜に自動で登録されます。結果は「発表」「記録」で見られます。</p></section>`;
   }
-  if (!open.some((r) => r.id === S.pickRace)) S.pickRace = open[0].id;
-  const r = open.find((x) => x.id === S.pickRace);
-  const chips = open.length > 1
-    ? `<div class="chips">${open.map((x) => `<button class="chip ${x.id === r.id ? "on" : ""}" data-act="pickrace" data-id="${x.id}">${md(x.post_time)} ${esc(x.name)}</button>`).join("")}</div>`
+  // 日にち → 競馬場 → レース の順に選ぶ
+  const dates = [...new Set(open.map((x) => x.race_date))];
+  if (!dates.includes(S.pickDate)) S.pickDate = (open.find((x) => x.id === S.pickRace) || open[0]).race_date;
+  const ofDate = open.filter((x) => x.race_date === S.pickDate);
+  const venues = [...new Set(ofDate.map((x) => x.venue))];
+  if (!venues.includes(S.pickVenue)) S.pickVenue = venues[0];
+  const ofVenue = ofDate.filter((x) => x.venue === S.pickVenue);
+  if (!ofVenue.some((x) => x.id === S.pickRace)) S.pickRace = ofVenue[0].id;
+  const r = ofVenue.find((x) => x.id === S.pickRace);
+  const notMine = (x) => x.post_time_confirmed !== false && decisionOf(x.id)?.decision !== "excluded"
+    && !picksOf(x.id).some((p) => p.user_id === D().uid) && horsesOf(x.id).some((h) => h.number != null);
+  const chips = open.length > 1 ? `
+    <div class="datetabs">${dates.map((d) => `<button class="${d === S.pickDate ? "on" : ""}" data-act="pickdate" data-id="${d}">${dayLabel(d)}</button>`).join("")}</div>
+    <div class="chips">${venues.map((v) => `<button class="chip ${v === S.pickVenue ? "on" : ""}" data-act="pickvenue" data-id="${esc(v)}">${esc(v)}${ofDate.filter((x) => x.venue === v).some(notMine) ? `<span class="dot" title="未提出"></span>` : ""}</button>`).join("")}</div>
+    ${ofVenue.length > 1 ? `<div class="chips">${ofVenue.map((x) => `<button class="chip ${x.id === r.id ? "on" : ""}" data-act="pickrace" data-id="${x.id}">${x.race_no}R ${esc(x.name)}${notMine(x) ? `<span class="dot" title="未提出"></span>` : ""}</button>`).join("")}</div>` : ""}`
     : "";
+  const confirmed = r.post_time_confirmed !== false;
 
   const dec = decisionOf(r.id);
   const hs = horsesOf(r.id);
@@ -204,8 +222,10 @@ function renderPick() {
   let body = "";
   if (dec?.decision === "excluded") {
     body = `<div class="box gray"><b>対象外</b><br>${esc(dec.note)}</div>`;
-  } else if (!numbered.length) {
-    body = `<div class="box gray">馬番はまだ発表されていません。<br><span class="muted">土曜のレースは金曜10時頃、日曜のレースは土曜10時頃に発表されます。発表後、自動で表示されます。</span></div>`;
+  } else if (!numbered.length || !confirmed) {
+    body = `<div class="box gray">${hs.length ? `出走予定馬（${confirmed ? "" : "特別登録 "}${hs.length}頭${r.full_gate ? ` ／ フルゲート ${r.full_gate}頭` : ""}）` : "馬番はまだ発表されていません。"}<br>
+      <span class="muted">馬番は出馬表の発表後に決まり、指名できるようになります（土曜のレースは金曜10時頃、日曜のレースは土曜10時頃）。発表後、自動で表示されます。</span></div>
+      ${hs.length ? `<ul class="entries">${hs.map((h) => `<li><span>${esc(h.horse_name)}${h.jockey ? `<small>${esc(h.jockey)}</small>` : ""}</span><span class="muted">${h.burden_weight ? `${h.burden_weight}kg` : ""}</span></li>`).join("")}</ul>` : ""}`;
   } else {
     const selected = S.sel[r.id] !== undefined ? S.sel[r.id] : mine?.horse_number ?? null;
     const reason = S.draft[r.id] !== undefined ? S.draft[r.id] : mine?.reason ?? "";
@@ -250,9 +270,11 @@ function renderPick() {
   return `${chips}
     <section class="card">
       <h2>${raceTitle(r)}</h2>
-      <div class="muted">${md(r.post_time)} ${esc(r.venue)}${r.race_no}R ・ 発走 ${hm(r.post_time)}${field ? ` ・ ${field}頭` : ""}${r.course ? ` ・ ${esc(r.course)}` : ""}</div>
-      <div class="deadline">締め切り ${hm(r.deadline)} まで <span class="cd" data-to="${r.deadline}"></span></div>
-      <div class="status">${badges}</div>
+      <div class="muted">${md(r.post_time)} ${esc(r.venue)}${r.race_no}R ・ 発走 ${confirmed ? hm(r.post_time) : "未定"}${field && confirmed ? ` ・ ${field}頭` : ""}${r.course ? ` ・ ${esc(r.course)}` : ""}</div>
+      ${confirmed
+        ? `<div class="deadline">締め切り ${hm(r.deadline)} まで <span class="cd" data-to="${r.deadline}"></span></div>
+           <div class="status">${badges}</div>`
+        : `<div class="box gray" style="margin-top:8px">締め切り：出馬表の発表後に確定します（基本は当日15時）</div>`}
       ${body}
     </section>`;
 }
@@ -452,8 +474,11 @@ function tick() {
       if (!reloading) { reloading = true; setTimeout(() => refresh().finally(() => { reloading = false; }), 1500); }
       return;
     }
-    const h = Math.floor(ms / 3600e3), m = Math.floor((ms % 3600e3) / 60e3), s = Math.floor((ms % 60e3) / 1000);
-    el.textContent = `あと ${h ? `${h}時間` : ""}${m}分${h ? "" : `${s}秒`}`;
+    const d = Math.floor(ms / 86400e3), h = Math.floor((ms % 86400e3) / 3600e3);
+    const m = Math.floor((ms % 3600e3) / 60e3), s = Math.floor((ms % 60e3) / 1000);
+    if (d) el.textContent = `あと ${d}日${h}時間`;                       // 24時間以上
+    else if (h) el.textContent = `あと ${h}時間${m}分`;
+    else el.textContent = `あと ${m}分${s}秒`;
   });
 }
 setInterval(tick, 1000);
@@ -581,6 +606,12 @@ document.addEventListener("click", async (e) => {
       return showLogin();
     case "reload":
       return start();
+    case "pickdate":
+      S.pickDate = id;
+      return render();
+    case "pickvenue":
+      S.pickVenue = id;
+      return render();
     case "pickrace":
       S.pickRace = id;
       return render();
