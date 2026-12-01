@@ -306,3 +306,93 @@ button.danger { color: var(--ng); border-color: var(--ng); }
 .gchip.g-1.on { background: #2f5fd0; border-color: #2f5fd0; }
 .gchip.g-2.on { background: #d0342c; border-color: #d0342c; }
 .gchip.g-3.on { background: #3e9b3a; border-color: #3e9b3a; }
+/* 的中・ハズレ・返還 */
+.fx-hit { min-height: 500px; }
+.fx-hit .fx-goal-text { padding-top: 16px; }
+.fx-field.stop .fx-horse, .fx-field.stop .lf, .fx-field.stop .lb, .fx-field.stop .snowball { animation-play-state: paused; }
+.fx-rank { display: inline-block; font-weight: 900; font-size: 22px; padding: 2px 16px; border-radius: 8px; }
+.fx-rays { position: absolute; left: 50%; top: 62%; width: 640px; height: 640px; margin: -320px 0 0 -320px; border-radius: 50%; pointer-events: none; opacity: 0;
+  background: repeating-conic-gradient(rgba(250,199,117,.14) 0 9deg, transparent 9deg 18deg); animation: fx-rot 14s linear infinite; }
+.go > .fx-rays { opacity: 1; transition: opacity .5s; }
+@keyframes fx-rot { to { transform: rotate(360deg); } }
+.fx-flash { position: absolute; inset: 0; background: #fac775; opacity: 0; pointer-events: none; }
+.go > .fx-flash { animation: fx-flash .6s ease-out; }
+@keyframes fx-flash { 0% { opacity: .8; } 100% { opacity: 0; } }
+.fx-shake { animation: fx-shake .4s ease-in-out; }
+@keyframes fx-shake { 0%,100% { transform: translate(0,0); } 20% { transform: translate(-7px,3px); } 40% { transform: translate(6px,-3px); } 60% { transform: translate(-4px,2px); } 80% { transform: translate(3px,-1px); } }
+.fx-hanko { display: inline-flex; align-items: center; gap: 6px; font-size: 40px; font-weight: 900; letter-spacing: .08em; color: #d21f1f; background: #fff; border: 5px double #d21f1f; border-radius: 14px; padding: 0 16px 0 12px; line-height: 1.35;
+  animation: fx-hanko .6s cubic-bezier(.3,1.7,.5,1) both; transform: rotate(-8deg); }
+.fx-hanko-icon { font-size: 34px; }
+@keyframes fx-hanko { 0% { transform: scale(4) rotate(-20deg); opacity: 0; } 55% { transform: scale(.9) rotate(-6deg); opacity: 1; } 100% { transform: scale(1) rotate(-8deg); opacity: 1; } }
+.fx-hit-line { font-size: 16px; font-weight: 600; margin-top: 14px; }
+.fx-place { border-radius: 6px; padding: 0 6px; }
+.fx-odds { font-size: 14px; color: #b5d4f4; margin-top: 4px; }
+.fx-odds b { font-size: 22px; color: #fac775; font-weight: 900; }
+.fx-payline { display: flex; justify-content: center; align-items: baseline; gap: 10px; }
+.fx-payline .from { font-size: 20px; color: #b5d4f4; }
+.fx-payline .to { font-size: 36px; font-weight: 900; color: #fac775; display: inline-block; }
+.fx-arrow { font-size: 22px; color: #fac775; display: inline-block; animation: fx-arrow .8s ease-in-out infinite alternate; }
+@keyframes fx-arrow { to { transform: translateX(4px); } }
+.fx-pop { animation: fx-pop .4s cubic-bezier(.3,1.8,.5,1); }
+@keyframes fx-pop { 50% { transform: scale(1.25); } }
+.fx-koro { font-size: 15px; font-weight: 600; margin-top: 10px; color: #c0dd97; }
+.fx-coin { position: absolute; top: -24px; width: 20px; height: 20px; border-radius: 50%; background: #fac775; border: 2px solid #ba7517; opacity: 0; pointer-events: none; }
+.fx-coin::after { content: "\00a5"; position: absolute; inset: 0; font-size: 11px; color: #633806; display: flex; align-items: center; justify-content: center; font-weight: 700; }
+.go .fx-coin { animation: fx-coin var(--d) cubic-bezier(.5,0,.8,.6) var(--dl) forwards; }
+@keyframes fx-coin { 0% { opacity: 1; transform: translateY(0) rotateY(0); } 100% { opacity: 1; transform: translateY(580px) rotateY(900deg); } }
+
+.fx-miss { background: var(--gray-bg); min-height: 330px; }
+.fx-slope { position: absolute; left: 0; top: 60px; width: 100%; height: 200px; }
+.fx-fallball { position: absolute; left: 40%; top: 70px; animation: fx-fallb 1s cubic-bezier(.5,0,1,.5) .3s both; }
+@keyframes fx-fallb { 0% { transform: translate(0,0) rotate(0); } 90% { opacity: 1; } 100% { transform: translate(70px,150px) rotate(400deg); opacity: 0; } }
+.fx-chunks { position: absolute; left: calc(40% + 78px); top: 236px; }
+.fx-chunk { position: absolute; border-radius: 50%; background: #fff; border: 1.5px solid #b5d4f4; opacity: 0; animation: fx-chunk .8s ease-out 1.25s forwards; }
+@keyframes fx-chunk { 0% { opacity: 1; transform: translate(0,0); } 100% { opacity: 1; transform: translate(var(--x), var(--y)); } }
+.fx-scrap { position: absolute; top: -12px; width: 8px; height: 6px; background: #d3d1c7; opacity: 0; pointer-events: none; animation: fx-scrap var(--d) linear var(--dl) forwards; }
+@keyframes fx-scrap { 0% { opacity: 1; transform: translate(0,0) rotate(0); } 100% { opacity: .9; transform: translate(var(--x), 360px) rotate(var(--r)); } }
+.fx-miss-text, .fx-refund-text { position: relative; text-align: center; padding: 18px 16px 0; color: var(--muted); font-size: 14px; }
+.fx-miss-big { font-size: 30px; font-weight: 700; }
+.fx-man-wrap { position: absolute; bottom: 0; width: 110px; }
+.fx-man-wrap.right { right: 8px; }
+.fx-man-wrap.center { left: 50%; margin-left: -55px; }
+.fx-man { width: 110px; display: block; }
+.fx-halfL { transform-box: fill-box; transform-origin: right bottom; animation: fx-tearL .5s ease-out 1.4s forwards; }
+.fx-halfR { transform-box: fill-box; transform-origin: left bottom; animation: fx-tearR .5s ease-out 1.4s forwards; }
+@keyframes fx-tearL { to { transform: translate(-14px,-4px) rotate(-35deg); } }
+@keyframes fx-tearR { to { transform: translate(14px,-4px) rotate(35deg); } }
+.fx-say { position: absolute; background: #fff; border-radius: 12px; padding: 2px 10px; font-size: 15px; font-weight: 700; white-space: nowrap; }
+.fx-say.miss { right: 112px; bottom: 76px; border: 2px solid #5f5e5a; color: #444441; }
+.fx-say.refund { left: calc(50% + 50px); bottom: 84px; border: 2px solid #854f0b; color: #633806; }
+.fx-refund { background: var(--card); min-height: 300px; }
+.fx-refund-text { color: var(--text); }
+.fx-safe { display: inline-block; font-size: 30px; font-weight: 700; color: #633806; background: #faeeda; border-radius: 12px; padding: 0 16px; }
+.fx-sigh { animation: fx-sigh 1.6s ease-in-out .8s infinite; }
+@keyframes fx-sigh { 50% { transform: translateY(3px); } }
+.fx-sweat { animation: fx-sweat 1.2s ease-in 1s infinite; }
+@keyframes fx-sweat { 0% { opacity: 0; transform: translateY(0); } 20% { opacity: 1; } 100% { opacity: 0; transform: translateY(14px); } }
+
+/* 締め切り5分前 */
+.cd.hot { display: inline-block; color: #a32d2d; background: #fcebeb; border-radius: 8px; padding: 0 8px; font-weight: 700; font-variant-numeric: tabular-nums; animation: fx-beat 1s ease-in-out infinite; }
+@keyframes fx-beat { 0%,100% { transform: scale(1); } 15% { transform: scale(1.12); } 30% { transform: scale(1); } 45% { transform: scale(1.08); } }
+/* 相手が提出済み */
+.nudge { margin-top: 8px; display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px; background: #faeeda; border: 1px solid #ef9f27; color: #633806; font-size: 14px; }
+.nudge svg { flex-shrink: 0; animation: fx-peek 2.4s ease-in-out infinite; }
+@keyframes fx-peek { 50% { transform: translateY(-4px); } }
+/* 季節の着せ替え・G1の日 */
+.top { position: relative; overflow: hidden; }
+.top > :not(.fx-season) { position: relative; }
+.fx-season { position: absolute; inset: 0; pointer-events: none; }
+.fx-flake { position: absolute; top: -12px; animation: fx-flake var(--d) linear var(--dl) infinite; }
+@keyframes fx-flake { 0% { transform: translate(0,0) rotate(0); } 100% { transform: translate(var(--x), 90px) rotate(var(--r)); } }
+.top.g1day { background: #faeeda; border-bottom: 1.5px solid #ba7517; }
+.top.g1day h1 { color: #633806; }
+.top.g1day .subtitle { color: #854f0b; }
+.top.g1day #who button.name { color: #633806; }
+.top.g1day::after { content: ""; position: absolute; top: 0; bottom: 0; left: -60px; width: 40px; background: rgba(255,255,255,.6); transform: skewX(-20deg); animation: fx-shine 3s ease-in-out infinite; pointer-events: none; }
+@keyframes fx-shine { 0% { left: -60px; } 60%, 100% { left: 110%; } }
+.g1-badge { font-size: 11px; white-space: nowrap; padding: 1px 8px; border-radius: 999px; background: #ba7517; color: #fff; font-weight: 600; }
+.g1-badge[hidden] { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .fx-flake, .top.g1day::after, .cd.hot, .nudge svg { animation: none; }
+  .fx-season { display: none; }
+}

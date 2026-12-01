@@ -11,6 +11,8 @@ const who = document.getElementById("who");
 const logoutBox = document.getElementById("logout");
 const help = document.getElementById("help");
 const chBadge = document.getElementById("chbadge");
+const g1Badge = document.getElementById("g1badge");
+const topBar = document.querySelector("header.top");
 const cfg = window.APP_CONFIG || {};
 
 if (DEMO) {
@@ -21,7 +23,7 @@ if (DEMO) {
   throw new Error("config missing");
 }
 const sb = createClient(cfg.SUPABASE_URL, cfg.SUPABASE_KEY);
-const fx = await import("./fx.js?v=20261203d");
+const fx = await import("./fx.js?v=20261203f");
 
 // ---------- 状態 ----------
 const S = {
@@ -343,6 +345,12 @@ function render() {
   const chNo = D()?.timeline?.challenges?.length || 1;   // ヘッダーの「n回目の挑戦中！」
   chBadge.textContent = chNo === 1 ? "初挑戦中！" : `${chNo}回目の挑戦中！`;
   chBadge.hidden = false;
+  // 季節の着せ替え（最初の1回だけ）と、G1の日の金色ヘッダー
+  if (!topBar.querySelector(".fx-season")) topBar.insertAdjacentHTML("afterbegin", fx.seasonLayer(Number(todayJst().slice(5, 7))));
+  const g1 = D().races.filter((r) => r.race_date === todayJst() && gradeNo(r.grade) === "1").sort(byPost);
+  topBar.classList.toggle("g1day", g1.length > 0);
+  g1Badge.hidden = !g1.length;
+  g1Badge.textContent = g1.length ? `本日GⅠ ${g1.map((r) => shortName(r.name)).join("・")}` : "";
   if (S.tab === "pick") app.innerHTML = renderPick();
   else if (S.tab === "reveal") { app.innerHTML = renderReveal(); fillPreviews(); }
   else app.innerHTML = renderRecord();
@@ -355,6 +363,23 @@ function maybeFx() {
   if (fx.fxOpen() || S.naming || !help.hidden) return;
   const f = D().fund, goal = D().settings.goal_amount, total = f.rolling + f.savings;
   const chs = D().timeline.challenges, ch = chs[chs.length - 1];
+  // レース結果（的中・ハズレ・返還）：直近3日のレースだけ、古い順に
+  const done = D().bets.filter((b) => b.status === "purchased" && ["hit", "miss", "refund"].includes(b.outcome)
+      && t(b.post_time) > now() - 3 * 86400e3 && !fx.seen(`res:${b.race_id}`))
+    .sort((a, b) => t(a.post_time) - t(b.post_time));
+  if (done.length) {
+    const b = done[0], r = D().races.find((x) => x.id === b.race_id);
+    fx.markSeen(`res:${b.race_id}`);
+    const info = { title: esc(shortName(r?.name ?? "")), number: b.horse_number, horse: esc(horseName(b.race_id, b.horse_number)) };
+    if (b.outcome === "miss") return fx.playMiss(info, maybeFx);
+    if (b.outcome === "refund") return fx.playRefund({ ...info, amount: b.payout ?? b.actual_amount }, maybeFx);
+    const res = (D().results || []).find((x) => x.race_id === b.race_id);
+    const top = res?.top3?.find((h) => h.number === b.horse_number);
+    const per100 = res?.place_payouts?.[b.horse_number] ?? top?.place_payout;
+    const odds = per100 ? per100 / 100 : b.actual_amount ? b.payout / b.actual_amount : null;
+    return fx.playHit({ ...info, rank: top?.place ?? null, odds, stake: b.actual_amount, payout: b.payout,
+                        koro: D().streak.at[b.race_id] || 0 }, maybeFx);
+  }
   const goalKey = `goal:${chs.length}:${goal}`;
   if (f.purchases > 0 && total >= goal && !fx.seen(goalKey)) {
     fx.markSeen(goalKey);
@@ -428,6 +453,14 @@ function renderPick() {
     return `<span class="badge ${done ? "ok" : ""}">${esc(p.display_name)} ${done ? "提出済み" : "まだ"}</span>`;
   }).join("");
 
+  // 相手が提出済みで自分がまだのとき（相手の馬番は出さない）
+  const other = ROLES.map(player).find((p) => p && p.user_id !== D().uid);
+  const otherDone = other && st.find((s) => s.role === other.role)?.submitted;
+  const nudge = otherDone && !mine && dec?.decision !== "excluded" && numbered.length
+    ? `<div class="nudge"><svg width="34" height="28" viewBox="0 0 60 50" aria-hidden="true"><path d="M34 20 L44 7 L50 10 L42 26 Z" fill="#BA7517"/><ellipse cx="50" cy="12" rx="7" ry="4.2" transform="rotate(25 50 12)" fill="#BA7517"/><path d="M44 7 L45 1 L48 6 Z" fill="#854F0B"/><path d="M34 19 Q38 10 44 6 L42 11 Q38 15 36 21 Z" fill="#633806"/><circle cx="49" cy="10" r="1.1" fill="#2C2C2A"/><ellipse cx="25" cy="30" rx="15" ry="8" fill="#BA7517"/></svg>
+        <span><b>${esc(other.display_name)}は指名を出しました。</b><br>あとはあなただけ！</span></div>`
+    : "";
+
   let body = "";
   if (dec?.decision === "excluded") {
     body = `<div class="box gray"><b>対象外</b><br>${esc(dec.note)}</div>`;
@@ -484,7 +517,7 @@ function renderPick() {
       <div class="muted">${md(r.post_time)} ${esc(r.venue)}${r.race_no}R ・ 発走 ${confirmed ? hm(r.post_time) : "未定"}${field && confirmed ? ` ・ ${field}頭` : ""}${r.course ? ` ・ ${esc(r.course)}` : ""}</div>
       ${confirmed
         ? `<div class="deadline">締め切り ${hm(r.deadline)} まで <span class="cd" data-to="${r.deadline}"></span></div>
-           <div class="status">${badges}</div>`
+           <div class="status">${badges}</div>${nudge}`
         : `<div class="box gray" style="margin-top:8px">締め切り：出馬表の発表後に確定します（当日15時）</div>`}
       ${body}
     </section>`;
@@ -889,6 +922,7 @@ function tick() {
       return;
     }
     el.textContent = `あと ${fmtLeft(ms)}`;
+    el.classList.toggle("hot", ms <= 5 * 60e3);   // 締め切り5分前から赤く脈打つ
   });
   if (!S.data) return;
   const raceById = (id) => D().races.find((x) => x.id === id);
