@@ -353,7 +353,7 @@ function renderPick() {
       ${confirmed
         ? `<div class="deadline">締め切り ${hm(r.deadline)} まで <span class="cd" data-to="${r.deadline}"></span></div>
            <div class="status">${badges}</div>`
-        : `<div class="box gray" style="margin-top:8px">締め切り：出馬表の発表後に確定します（基本は当日15時）</div>`}
+        : `<div class="box gray" style="margin-top:8px">締め切り：出馬表の発表後に確定します（当日15時）</div>`}
       ${body}
     </section>`;
 }

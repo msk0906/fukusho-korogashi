@@ -107,14 +107,14 @@ alter table public.results add column if not exists top3 jsonb;
 
 -- ---------------------------------------------------------------------
 -- 2. 締め切りの自動計算
---    発走が15時30分以降 → 当日15時 / 15時30分より前 → 発走の1時間前
+--    全レース当日15時（発走が15時より前の珍しいレースだけ、買う時間を残すため発走の1時間前）
 -- ---------------------------------------------------------------------
 create or replace function public.set_deadline() returns trigger
 language plpgsql as $$
 declare
   local_post timestamp := new.post_time at time zone 'Asia/Tokyo';
 begin
-  if local_post::time < time '15:30' then
+  if local_post::time <= time '15:00' then
     new.deadline := new.post_time - interval '1 hour';
   else
     new.deadline := (local_post::date + time '15:00') at time zone 'Asia/Tokyo';
