@@ -297,11 +297,29 @@ def parse_result(soup: BeautifulSoup) -> dict:
             if n is not None and y is not None:
                 payouts[str(n)] = y
     scratched: list[int] = []
+    top3: list[dict] = []
     for td in soup.select("td.place"):
+        tr = td.find_parent("tr")
+        if not tr:
+            continue
+        num_td = tr.select_one("td.num")
+        n = _int(num_td.get_text()) if num_td else None
         if _scratched(td.get_text()):
-            tr = td.find_parent("tr")
-            num_td = tr.select_one("td.num") if tr else None
-            n = _int(num_td.get_text()) if num_td else None
             if n is not None:
                 scratched.append(n)
-    return {"place_payouts": payouts, "scratched": scratched}
+            continue
+        place = _int(td.get_text())
+        if place is not None and place <= 3 and n is not None:   # 同着があれば4頭以上になることもある
+            horse = tr.select_one("td.horse a") or tr.select_one("td.horse")
+            jockey = tr.select_one("td.jockey")
+            pop = tr.select_one("td.pop")
+            top3.append({
+                "place": place,
+                "number": n,
+                "waku": _waku_cell(tr),
+                "horse_name": horse.get_text(strip=True) if horse else "",
+                "jockey": jockey.get_text(" ", strip=True) if jockey else None,
+                "popularity": _int(pop.get_text()) if pop else None,
+                "place_payout": payouts.get(str(n)),
+            })
+    return {"place_payouts": payouts, "scratched": scratched, "top3": top3}

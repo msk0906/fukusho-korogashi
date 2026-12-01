@@ -23,6 +23,8 @@ const S = {
   sel: {},       // 選択途中の馬番
   oddsMsg: {},   // 「オッズ更新」ボタンの結果メッセージ
   naming: false, // 表示名の入力画面を出しているか
+  editInit: false, // 初期資金を編集中か
+  openHist: new Set(), // 記録画面で開いている行（自動更新で閉じないように）
   busy: false,
 };
 const ROLES = ["ani", "otouto"];
@@ -77,12 +79,13 @@ const betOf = (id) => D().bets.find((b) => b.race_id === id);
 const picksOf = (id) => D().picks.filter((p) => p.race_id === id);
 const statusOf = (id) => D().status.filter((s) => s.race_id === id);
 const horsesOf = (id) => D().horses.filter((h) => h.race_id === id).sort((a, b) => (a.number ?? 99) - (b.number ?? 99));
-const horseName = (id, n) => horsesOf(id).find((h) => h.number === n)?.horse_name ?? "";
+const horseName = (id, n) => horsesOf(id).find((h) => h.number === n)?.horse_name
+  ?? D().results?.find((x) => x.race_id === id)?.top3?.find((h) => h.number === n)?.horse_name ?? "";
 const raceTitle = (r) => `${esc(r.name)}（${esc(r.grade)}）`;
 
 async function loadAll() {
   const user = (await sb.auth.getUser()).data.user;
-  const [players, races, picks, status, decisions, bets, fundRows, settings] = await Promise.all([
+  const [players, races, picks, status, decisions, bets, fundRows, settings, results] = await Promise.all([
     q(sb.from("players").select("*")),
     q(sb.from("races").select("*").order("post_time", { ascending: false }).limit(500)),
     q(sb.from("picks").select("*")),
@@ -91,10 +94,40 @@ async function loadAll() {
     q(sb.from("bet_settlements").select("*")),
     q(sb.rpc("fund_state")),
     q(sb.from("app_settings").select("*").single()),
+    q(sb.from("results").select("race_id,top3,place_payouts")),
   ]);
   const recentIds = races.filter((r) => t(r.post_time) > now() - 4 * 86400e3).map((r) => r.id);
   const horses = recentIds.length ? await q(sb.from("horses").select("*").in("race_id", recentIds)) : [];
-  S.data = { uid: user.id, players, races, picks, status, decisions, bets, fund: fundRows[0], settings, horses };
+  S.data = { uid: user.id, players, races, picks, status, decisions, bets, fund: fundRows[0], settings, horses, results,
+             streak: calcStreak(bets) };
+}
+
+// 何コロ（何連続の的中）か。返還は数えずに続け、ハズレで0に戻る
+function calcStreak(bets) {
+  const at = {};
+  let n = 0;
+  bets.filter((b) => b.status === "purchased" && b.outcome !== "pending")
+    .sort((a, b) => t(a.post_time) - t(b.post_time))
+    .forEach((b) => {
+      if (b.outcome === "hit") n += 1;
+      else if (b.outcome === "miss") n = 0;
+      at[b.race_id] = n;
+    });
+  return { current: n, at };
+}
+
+// 3着以内の馬（レース結果）
+function top3Block(raceId) {
+  const res = D().results.find((x) => x.race_id === raceId);
+  if (!res?.top3?.length) return "";
+  const rows = res.top3.map((h) => `
+    <div class="t3row">
+      <span class="pl">${h.place}着</span>
+      <span class="no ${h.waku ? `w${h.waku}` : ""}">${h.number}</span>
+      <span>${esc(h.horse_name)}<small>${esc(h.jockey ?? "")}${h.popularity ? ` / ${h.popularity}番人気` : ""}</small></span>
+      <span class="od">単 ${h.win_odds ?? "-"}<small>複 ${h.place_payout != null ? (h.place_payout / 100).toFixed(1) : "-"}</small></span>
+    </div>`).join("");
+  return `<div class="top3"><div class="muted">レース結果（3着以内）</div>${rows}</div>`;
 }
 
 // ---------- 起動・ログイン ----------
@@ -224,7 +257,7 @@ function renderPick() {
     body = `<div class="box gray"><b>対象外</b><br>${esc(dec.note)}</div>`;
   } else if (!numbered.length || !confirmed) {
     body = `<div class="box gray">${hs.length ? `出走予定馬（${confirmed ? "" : "特別登録 "}${hs.length}頭${r.full_gate ? ` ／ フルゲート ${r.full_gate}頭` : ""}）` : "馬番はまだ発表されていません。"}<br>
-      <span class="muted">馬番は出馬表の発表後に決まり、指名できるようになります（土曜のレースは金曜10時頃、日曜のレースは土曜10時頃）。発表後、自動で表示されます。</span></div>
+      <span class="muted">指名は、枠順（馬番）がこのアプリに反映されてからできます（土曜のレースは金曜10時頃、日曜のレースは土曜10時頃に発表。反映は最大2時間ほど後）。</span></div>
       ${hs.length ? `<ul class="entries">${hs.map((h) => `<li><span>${esc(h.horse_name)}${h.jockey ? `<small>${esc(h.jockey)}</small>` : ""}</span><span class="muted">${h.burden_weight ? `${h.burden_weight}kg` : ""}</span></li>`).join("")}</ul>` : ""}`;
   } else {
     const selected = S.sel[r.id] !== undefined ? S.sel[r.id] : mine?.horse_number ?? null;
@@ -257,7 +290,7 @@ function renderPick() {
       <div class="horse muted" style="cursor:default"><span></span><span>番</span><span>馬名 / 騎手 / 人気</span><span class="od">単勝<small>複勝</small></span></div>
       ${rows}
       <label class="field">理由（必須・相手が納得できるように短く）
-        <textarea id="reason" data-id="${r.id}" maxlength="200" placeholder="例：中山2500の実績あり、前走も好位から伸びた">${esc(reason)}</textarea>
+        <textarea id="reason" data-id="${r.id}" maxlength="200"${esc(reason)}</textarea>
       </label>
       <p class="error" id="perr"></p>
       <div class="row">
@@ -389,12 +422,13 @@ function betBlock(r, b) {
         </details>
       </div>`;
   }
+  const koroCount = D().streak.at[r.id];
   const res = {
-    hit: `<div class="box ok"><b>的中！ 払戻 ${yen(b.payout)}</b></div>`,
+    hit: `<div class="box ok"><b class="koro">${koroCount}コロ成功中！</b><br>的中 ・ 払戻 ${yen(b.payout)}</div>`,
     miss: `<div class="box ng"><b>ハズレ</b></div>`,
     refund: `<div class="box gray"><b>出走取消・競走除外のため返還 ${yen(b.payout)}</b></div>`,
   }[b.outcome] || "";
-  return `<div class="box ok">${head}</div>${res}`;
+  return `<div class="box ok">${head}</div>${res}${top3Block(r.id)}`;
 }
 
 // ---------- 3. 記録画面 ----------
@@ -403,6 +437,20 @@ function renderRecord() {
   const goal = D().settings.goal_amount;
   const total = f.rolling + f.savings;
   const pct = Math.min(100, Math.floor((total / goal) * 100));
+  const remain = goal - total;
+  const streak = D().streak.current;
+  const initial = D().settings.initial_amount;
+  const canEditInit = !D().bets.some((b) => b.status === "purchased");   // 最初の購入の前だけ変更できる
+  const initBlock = !canEditInit
+    ? `<div class="muted" style="margin-top:8px">初期資金 ${yen(initial)}</div>`
+    : S.editInit
+    ? `<div class="box gray">
+        <label class="field" style="margin-top:0">初期資金（100円単位）<input type="number" id="initamt" value="${initial}" step="100" min="100"></label>
+        <p class="muted">最初の購入を記録する前だけ変更できます。</p>
+        <p class="error" id="ierr"></p>
+        <div class="row"><button class="primary" data-act="saveinit">保存</button><button data-act="cancelinit">やめる</button></div>
+      </div>`
+    : `<div class="muted" style="margin-top:8px">初期資金 ${yen(initial)} <button class="small" data-act="editinit">変更</button></div>`;
   const notPurchased = D().bets.filter((b) => b.status === "not_purchased").length;
   const skips = D().decisions.filter((d) => d.decision === "skip").length + notPurchased;
   const pendingRace = f.pending_race ? D().races.find((r) => r.id === f.pending_race) : null;
@@ -417,8 +465,10 @@ function renderRecord() {
       <div class="muted">現在の資金</div>
       <div class="big">${yen(total)}</div>
       <div class="muted">転がし中 ${yen(f.rolling)} ＋ 端数貯金 ${yen(f.savings)}${pendingRace ? `<br>（${esc(pendingRace.name)} の結果待ち）` : ""}</div>
-      <div class="muted" style="margin-top:8px">目標 ${yen(goal)} まで ${pct}%</div>
+      ${streak > 0 ? `<div class="koro-banner">${streak}コロ成功中！</div>` : ""}
+      <div class="goal-line">${remain > 0 ? `目標 ${yen(goal)} まで <b>あと ${yen(remain)}</b>` : `<b>目標 ${yen(goal)} 達成！</b>`}</div>
       <div class="bar"><div style="width:${pct}%"></div></div>
+      ${initBlock}
       <div class="metrics">
         <div><span class="muted">購入</span><b>${f.purchases}回</b></div>
         <div><span class="muted">的中</span><b>${f.hits}回</b></div>
@@ -437,7 +487,7 @@ function histRow(r) {
   const d = decisionOf(r.id);
   const b = betOf(r.id);
   let badge;
-  if (b?.outcome === "hit") badge = `<span class="badge ok">的中</span>`;
+  if (b?.outcome === "hit") badge = `<span class="badge ok">${D().streak.at[r.id]}コロ成功</span>`;
   else if (b?.outcome === "miss") badge = `<span class="badge ng">ハズレ</span>`;
   else if (b?.outcome === "refund") badge = `<span class="badge">返還</span>`;
   else if (b?.outcome === "pending") badge = `<span class="badge info">結果待ち</span>`;
@@ -449,18 +499,19 @@ function histRow(r) {
   const nums = ROLES.map((role) => {
     const p = player(role);
     const pk = p && picksOf(r.id).find((x) => x.user_id === p.user_id);
-    return `${esc(p?.display_name ?? "")}${pk ? (pk.horse_number ?? "見送") : "未"}`;
-  }).join(" / ");
+    return `${esc(p?.display_name ?? "")}：${pk ? (pk.horse_number != null ? `${pk.horse_number}番` : "見送り") : "未提出"}`;
+  }).join(" ／ ");
   let money = "";
   if (b?.status === "purchased") {
     money = ` ・ ${yen(b.actual_amount)}${b.payout != null ? ` → ${yen(b.payout)}` : ""}`;
   }
   const late = b?.recorded_late ? ` <span class="badge warn">発走後に記録（${hm(b.recorded_at)}）</span>` : "";
-  return `<details class="hist">
+  return `<details class="hist" data-id="${r.id}" ${S.openHist.has(r.id) ? "open" : ""}>
     <summary><span>${md(r.post_time)} ${esc(r.name)}</span>${badge}</summary>
     <div class="muted">${d.decision === "excluded" ? esc(d.note) : `${nums}${money}`}${late}</div>
     ${d.decision === "excluded" ? "" : pickLines(r)}
     ${d.decision !== "excluded" && d.decision !== "match" ? `<p class="muted">${esc(d.note)}</p>` : ""}
+    ${top3Block(r.id)}
   </details>`;
 }
 
@@ -523,6 +574,12 @@ tabs.addEventListener("click", (e) => {
   render();
   window.scrollTo(0, 0);
 });
+
+app.addEventListener("toggle", (e) => {
+  const d = e.target;
+  if (d.tagName !== "DETAILS" || !d.dataset.id) return;
+  if (d.open) S.openHist.add(d.dataset.id); else S.openHist.delete(d.dataset.id);
+}, true);
 
 app.addEventListener("input", (e) => {
   if (e.target.id === "reason") S.draft[e.target.dataset.id] = e.target.value;
@@ -606,6 +663,21 @@ document.addEventListener("click", async (e) => {
       return showLogin();
     case "reload":
       return start();
+    case "editinit":
+      S.editInit = true;
+      return render();
+    case "cancelinit":
+      S.editInit = false;
+      return render();
+    case "saveinit": {
+      const amt = Number(val("initamt"));
+      if (!amt || amt < 100 || amt % 100 !== 0) return showErr("ierr", "100円以上、100円単位で入力してください");
+      if (!confirm(`初期資金を ${yen(amt)} に変更します。よろしいですか？`)) return;
+      return act(async () => {
+        await q(sb.rpc("set_initial_amount", { p_amount: amt }));
+        S.editInit = false;
+      }, "ierr");
+    }
     case "pickdate":
       S.pickDate = id;
       return render();

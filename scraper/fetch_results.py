@@ -17,7 +17,7 @@ def main() -> None:
     since = (now.date() - dt.timedelta(days=7)).isoformat()
     races = db.select("races", {
         "race_date": f"gte.{since}",
-        "select": "id,name,post_time,results(race_id)",
+        "select": "id,name,post_time,odds_cname,results(race_id)",
     })
     waiting = [
         r for r in races
@@ -37,10 +37,19 @@ def main() -> None:
         if not res["place_payouts"]:
             print(f"  払戻金がまだ発表されていません: {r['name']}")
             continue
+        # 3着以内の馬に、確定した単勝オッズを付ける（オッズページは発走後に確定オッズになる）
+        if r.get("odds_cname") and res["top3"]:
+            try:
+                final = {h["number"]: h["win_odds"] for h in jra.parse_odds(jra.get_page("/JRADB/accessO.html", r["odds_cname"]))}
+                for h in res["top3"]:
+                    h["win_odds"] = final.get(h["number"])
+            except Exception as e:  # オッズが取れなくても結果は保存する
+                print(f"  確定オッズを取得できませんでした: {e}")
         db.upsert("results", [{
             "race_id": r["id"],
             "place_payouts": res["place_payouts"],
             "scratched": res["scratched"],
+            "top3": res["top3"],
             "source": "auto",
             "manual_outcome": None,
             "manual_payout": None,

@@ -99,6 +99,8 @@ create table if not exists public.results (
   manual_payout  int,
   fetched_at     timestamptz not null default now()
 );
+-- 3着以内の馬（着順・馬番・枠番・馬名・騎手・人気・単勝オッズ・複勝の払戻金）
+alter table public.results add column if not exists top3 jsonb;
 
 -- ---------------------------------------------------------------------
 -- 2. 締め切りの自動計算
@@ -147,8 +149,9 @@ begin
   end if;
   new.user_id := auth.uid();
   new.submitted_at := now();
-  if not coalesce((select post_time_confirmed from races where id = new.race_id), false) then
-    raise exception '出馬表の発表前のため、まだ指名できません';
+  if not coalesce((select post_time_confirmed from races where id = new.race_id), false)
+     or not exists (select 1 from horses h where h.race_id = new.race_id and h.number is not null) then
+    raise exception '枠順（馬番）の確定前のため、まだ指名できません';
   end if;
   if is_revealed(new.race_id) then
     raise exception '締め切りを過ぎたため変更できません';
@@ -422,6 +425,22 @@ begin
   return n;
 end $$;
 
+-- 初期資金の変更（100円以上・100円単位。最初の購入を記録する前だけ）
+create or replace function public.set_initial_amount(p_amount int)
+returns int
+language plpgsql security definer set search_path = public as $$
+begin
+  if not is_player() then raise exception '利用者として登録されていません'; end if;
+  if exists (select 1 from bets where status = 'purchased') then
+    raise exception '購入の記録があるため、初期資金は変更できません';
+  end if;
+  if p_amount is null or p_amount < 100 or p_amount > 10000000 or p_amount % 100 <> 0 then
+    raise exception '初期資金は100円以上、100円単位で入力してください';
+  end if;
+  update app_settings set initial_amount = p_amount where id = 1;
+  return p_amount;
+end $$;
+
 -- ---------------------------------------------------------------------
 -- 5. 見てよい範囲のルール（RLS：行単位のアクセス制限）
 -- ---------------------------------------------------------------------
@@ -490,5 +509,5 @@ grant execute on function
   public.race_decision(text), public.all_decisions(), public.fund_state(),
   public.purchase_preview(text), public.confirm_purchase(text, int),
   public.mark_not_purchased(text), public.undo_bet(text),
-  public.set_display_name(text)
+  public.set_display_name(text), public.set_initial_amount(int)
   to authenticated;
