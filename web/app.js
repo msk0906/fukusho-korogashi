@@ -244,6 +244,8 @@ function defaultTab() {
 // ---------- 画面の振り分け ----------
 function render() {
   if (S.naming) return;
+  const hg = document.getElementById("helpgoal");   // 使い方の目標金額を設定に合わせる
+  if (hg && D()?.settings?.goal_amount) hg.textContent = yen(D().settings.goal_amount);
   tabs.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.tab === S.tab));
   if (S.tab === "pick") app.innerHTML = renderPick();
   else if (S.tab === "reveal") { app.innerHTML = renderReveal(); fillPreviews(); }
