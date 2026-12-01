@@ -1,0 +1,28 @@
+# レース結果（複勝の払戻金）を取得する
+# 時刻は世界標準時（UTC）で書きます。日本時間 = UTC + 9時間
+name: results
+
+on:
+  schedule:
+    - cron: "30 6-8 * * *"   # 15:30 / 16:30 / 17:30（日本時間）
+    - cron: "0 7-9 * * *"    # 16:00 / 17:00 / 18:00（日本時間）
+  workflow_dispatch: {}
+
+concurrency:
+  group: jra-access
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r scraper/requirements.txt
+      - run: python scraper/fetch_results.py
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}

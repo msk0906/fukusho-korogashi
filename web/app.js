@@ -1,0 +1,534 @@
+// 複勝ころがし 画面の動き
+import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
+
+const app = document.getElementById("app");
+const tabs = document.getElementById("tabs");
+const who = document.getElementById("who");
+const cfg = window.APP_CONFIG || {};
+
+if (!cfg.SUPABASE_URL || !cfg.SUPABASE_KEY) {
+  app.innerHTML = `<section class="card"><p class="error">接続先（config.js）が設定されていません。マニュアルの手順を確認してください。</p></section>`;
+  throw new Error("config missing");
+}
+const sb = createClient(cfg.SUPABASE_URL, cfg.SUPABASE_KEY);
+
+// ---------- 状態 ----------
+const S = {
+  data: null,
+  tab: null,
+  pickRace: null,
+  draft: {},     // 入力途中の理由（自動更新で消えないように保存）
+  sel: {},       // 選択途中の馬番
+  busy: false,
+};
+const ROLES = ["ani", "otouto"];
+const JRA_URL = "https://www.jra.go.jp/";
+
+// ---------- 小さな道具 ----------
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const yen = (n) => Math.round(n ?? 0).toLocaleString("ja-JP") + "円";
+const tz = { timeZone: "Asia/Tokyo" };
+const hm = (iso) => new Date(iso).toLocaleTimeString("ja-JP", { ...tz, hour: "2-digit", minute: "2-digit" });
+const md = (iso) => new Date(iso).toLocaleDateString("ja-JP", { ...tz, month: "numeric", day: "numeric", weekday: "short" });
+const mdhm = (iso) => `${md(iso)} ${hm(iso)}`;
+const now = () => Date.now();
+const t = (iso) => new Date(iso).getTime();
+const byPost = (a, b) => t(a.post_time) - t(b.post_time);
+
+async function q(promise) {
+  const { data, error } = await promise;
+  if (error) throw error;
+  return data;
+}
+
+function friendly(err) {
+  const m = err?.message || String(err);
+  if (/row-level security/i.test(m)) return "締め切りを過ぎたため変更できません";
+  if (/Failed to fetch|NetworkError/i.test(m)) return "通信できませんでした。電波の良いところでもう一度試してください";
+  return m;
+}
+
+// ---------- データ ----------
+const D = () => S.data;
+const player = (role) => D().players.find((p) => p.role === role);
+const nameOf = (uid) => D().players.find((p) => p.user_id === uid)?.display_name ?? "?";
+const decisionOf = (id) => D().decisions.find((d) => d.race_id === id);
+const betOf = (id) => D().bets.find((b) => b.race_id === id);
+const picksOf = (id) => D().picks.filter((p) => p.race_id === id);
+const statusOf = (id) => D().status.filter((s) => s.race_id === id);
+const horsesOf = (id) => D().horses.filter((h) => h.race_id === id).sort((a, b) => (a.number ?? 99) - (b.number ?? 99));
+const horseName = (id, n) => horsesOf(id).find((h) => h.number === n)?.horse_name ?? "";
+const raceTitle = (r) => `${esc(r.name)}（${esc(r.grade)}）`;
+
+async function loadAll() {
+  const user = (await sb.auth.getUser()).data.user;
+  const [players, races, picks, status, decisions, bets, fundRows, settings] = await Promise.all([
+    q(sb.from("players").select("*")),
+    q(sb.from("races").select("*").order("post_time", { ascending: false }).limit(500)),
+    q(sb.from("picks").select("*")),
+    q(sb.rpc("submission_status")),
+    q(sb.rpc("all_decisions")),
+    q(sb.from("bet_settlements").select("*")),
+    q(sb.rpc("fund_state")),
+    q(sb.from("app_settings").select("*").single()),
+  ]);
+  const recentIds = races.filter((r) => t(r.post_time) > now() - 4 * 86400e3).map((r) => r.id);
+  const horses = recentIds.length ? await q(sb.from("horses").select("*").in("race_id", recentIds)) : [];
+  S.data = { uid: user.id, players, races, picks, status, decisions, bets, fund: fundRows[0], settings, horses };
+}
+
+// ---------- 起動・ログイン ----------
+async function start() {
+  const { data: { session } } = await sb.auth.getSession();
+  if (!session) return showLogin();
+  try {
+    await loadAll();
+  } catch (e) {
+    if (/利用者として登録されていません/.test(e.message || "")) return showNotPlayer();
+    app.innerHTML = `<section class="card"><p class="error">${esc(friendly(e))}</p><button data-act="reload">もう一度読み込む</button></section>`;
+    return;
+  }
+  const me = D().players.find((p) => p.user_id === D().uid);
+  if (!me) return showNotPlayer();
+  who.innerHTML = `${esc(me.display_name)}<button class="small" data-act="logout">ログアウト</button>`;
+  tabs.hidden = false;
+  if (!S.tab) S.tab = defaultTab();
+  render();
+}
+
+function showLogin(msg = "") {
+  tabs.hidden = true;
+  who.textContent = "";
+  app.innerHTML = `
+    <section class="card">
+      <h2>ログイン</h2>
+      <p class="muted">一度ログインすると、次回からはURLを開くだけで使えます。</p>
+      <label class="field">メールアドレス<input id="email" type="email" autocomplete="username"></label>
+      <label class="field">パスワード<input id="pw" type="password" autocomplete="current-password"></label>
+      <p class="error">${esc(msg)}</p>
+      <button class="primary" data-act="login" style="width:100%">ログイン</button>
+    </section>`;
+}
+
+function showNotPlayer() {
+  tabs.hidden = true;
+  app.innerHTML = `<section class="card"><p class="error">このアカウントは利用者として登録されていません。マニュアルの「利用者の登録」を確認してください。</p><button data-act="logout">ログアウト</button></section>`;
+}
+
+function defaultTab() {
+  const open = openRaces();
+  if (open.some((r) => decisionOf(r.id)?.decision !== "excluded" && !picksOf(r.id).some((p) => p.user_id === D().uid))) return "pick";
+  if (revealRaces().some(needsAction)) return "reveal";
+  if (open.length) return "pick";
+  if (revealRaces().length) return "reveal";
+  return "record";
+}
+
+// ---------- 画面の振り分け ----------
+function render() {
+  tabs.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.tab === S.tab));
+  if (S.tab === "pick") app.innerHTML = renderPick();
+  else if (S.tab === "reveal") { app.innerHTML = renderReveal(); fillPreviews(); }
+  else app.innerHTML = renderRecord();
+  tick();
+}
+
+// ---------- 1. 指名画面 ----------
+function openRaces() {
+  return D().races.filter((r) => t(r.deadline) > now() && !decisionOf(r.id)?.revealed).sort(byPost);
+}
+
+function renderPick() {
+  const open = openRaces();
+  if (!open.length) {
+    return `<section class="card"><p>いま指名できるレースはありません。</p>
+      <p class="muted">週末の重賞は金曜の夜に自動で登録されます。結果は「発表」「記録」で見られます。</p></section>`;
+  }
+  if (!open.some((r) => r.id === S.pickRace)) S.pickRace = open[0].id;
+  const r = open.find((x) => x.id === S.pickRace);
+  const chips = open.length > 1
+    ? `<div class="chips">${open.map((x) => `<button class="chip ${x.id === r.id ? "on" : ""}" data-act="pickrace" data-id="${x.id}">${md(x.post_time)} ${esc(x.name)}</button>`).join("")}</div>`
+    : "";
+
+  const dec = decisionOf(r.id);
+  const hs = horsesOf(r.id);
+  const numbered = hs.filter((h) => h.number != null);
+  const field = numbered.filter((h) => !h.scratched).length;
+  const mine = picksOf(r.id).find((p) => p.user_id === D().uid);
+  const st = statusOf(r.id);
+  const badges = ROLES.map((role) => {
+    const p = player(role);
+    if (!p) return "";
+    const done = st.find((s) => s.role === role)?.submitted;
+    return `<span class="badge ${done ? "ok" : ""}">${esc(p.display_name)} ${done ? "提出済み" : "まだ"}</span>`;
+  }).join("");
+
+  let body = "";
+  if (dec?.decision === "excluded") {
+    body = `<div class="box gray"><b>対象外</b><br>${esc(dec.note)}</div>`;
+  } else if (!numbered.length) {
+    body = `<div class="box gray">馬番はまだ発表されていません。<br><span class="muted">土曜のレースは金曜10時頃、日曜のレースは土曜10時頃に発表されます。発表後、自動で表示されます。</span></div>`;
+  } else {
+    const selected = S.sel[r.id] !== undefined ? S.sel[r.id] : mine?.horse_number ?? null;
+    const reason = S.draft[r.id] !== undefined ? S.draft[r.id] : mine?.reason ?? "";
+    const rows = numbered.map((h) => {
+      const on = selected === h.number;
+      const sub = [h.jockey, h.popularity ? `${h.popularity}番人気` : "", h.scratched ? "取消・除外" : ""].filter(Boolean).join(" / ");
+      const place = h.place_odds_min != null ? `複 ${h.place_odds_min}-${h.place_odds_max}` : "";
+      return `<label class="horse ${on ? "sel" : ""} ${h.scratched ? "scr" : ""}">
+        <input type="radio" name="hn" value="${h.number}" data-act="sel" data-id="${r.id}" ${on ? "checked" : ""} ${h.scratched ? "disabled" : ""}>
+        <span class="no">${h.number}</span>
+        <span>${esc(h.horse_name)}<small>${esc(sub)}</small></span>
+        <span class="od">${h.win_odds ?? "-"}<small>${place}</small></span>
+      </label>`;
+    }).join("");
+    const mineText = mine
+      ? `<div class="box ok">あなたの提出：${mine.horse_number == null ? "今回は見送る" : `${mine.horse_number}番 ${esc(horseName(r.id, mine.horse_number))}`}<br><span class="muted">締め切り（${hm(r.deadline)}）までは何度でも変更できます。二人の指名は締め切りの時刻に公開されます</span></div>`
+      : "";
+    body = `
+      <p class="notice">オッズ取得：${r.odds_fetched_at ? mdhm(r.odds_fetched_at) : "まだ"}<br>
+        最新のオッズは<a href="${JRA_URL}" target="_blank" rel="noopener">JRA公式サイト</a>で確認してください</p>
+      <div class="horse muted" style="cursor:default"><span></span><span>番</span><span>馬名 / 騎手 / 人気</span><span class="od">単勝<small>複勝</small></span></div>
+      ${rows}
+      <label class="field">理由（必須・相手が納得できるように短く）
+        <textarea id="reason" data-id="${r.id}" maxlength="200" placeholder="例：中山2500の実績あり、前走も好位から伸びた">${esc(reason)}</textarea>
+      </label>
+      <p class="error" id="perr"></p>
+      <div class="row">
+        <button class="primary" data-act="submit" data-id="${r.id}">${selected != null ? `${selected}番で提出` : "馬を選んで提出"}</button>
+        <button data-act="skip" data-id="${r.id}">今回は見送る</button>
+      </div>
+      ${mineText}`;
+  }
+
+  return `${chips}
+    <section class="card">
+      <h2>${raceTitle(r)}</h2>
+      <div class="muted">${md(r.post_time)} ${esc(r.venue)}${r.race_no}R ・ 発走 ${hm(r.post_time)}${field ? ` ・ ${field}頭` : ""}${r.course ? ` ・ ${esc(r.course)}` : ""}</div>
+      <div class="deadline">締め切り ${hm(r.deadline)} まで <span class="cd" data-to="${r.deadline}"></span></div>
+      <div class="status">${badges}</div>
+      ${body}
+    </section>`;
+}
+
+// ---------- 2. 発表画面 ----------
+function revealRaces() {
+  return D().races.filter((r) => {
+    const d = decisionOf(r.id);
+    const b = betOf(r.id);
+    return d?.revealed && (t(r.post_time) > now() - 3 * 86400e3 || (b && b.outcome === "pending"));
+  }).sort((a, b) => (needsAction(b) - needsAction(a)) || byPost(b, a));  // やることがあるレースを上に、新しい順
+}
+
+function needsAction(r) {
+  const d = decisionOf(r.id);
+  const b = betOf(r.id);
+  return (d?.decision === "match" && !b) || b?.outcome === "pending";
+}
+
+function renderReveal() {
+  const list = revealRaces();
+  if (!list.length) {
+    return `<section class="card"><p>発表中のレースはありません。</p>
+      <p class="muted">締め切りの時刻になると、ここに二人の指名と理由が一斉に表示されます。</p></section>`;
+  }
+  return list.map(renderRevealCard).join("");
+}
+
+function pickLines(r) {
+  return ROLES.map((role) => {
+    const p = player(role);
+    if (!p) return "";
+    const pk = picksOf(r.id).find((x) => x.user_id === p.user_id);
+    let head;
+    if (!pk) head = "未提出";
+    else if (pk.horse_number == null) head = "今回は見送る";
+    else head = `${pk.horse_number}番 ${esc(horseName(r.id, pk.horse_number))}`;
+    return `<div class="pick"><b>${esc(p.display_name)}：${head}</b>${pk?.reason ? `<span class="muted">${esc(pk.reason)}</span>` : ""}</div>`;
+  }).join("");
+}
+
+function renderRevealCard(r) {
+  const d = decisionOf(r.id);
+  const b = betOf(r.id);
+  let box;
+  if (b) box = betBlock(r, b);
+  else if (d.decision === "match") box = `<div class="box ok" id="pv-${r.id}">購入金額を計算中…</div>`;
+  else box = `<div class="box gray"><b>${d.decision === "excluded" ? "対象外" : "見送り・持ち越し"}</b><br>${esc(d.note)}</div>`;
+  return `<section class="card">
+    <h2>${raceTitle(r)}</h2>
+    <div class="muted">${md(r.post_time)} ${esc(r.venue)}${r.race_no}R ・ 発走 ${hm(r.post_time)}</div>
+    ${pickLines(r)}
+    ${box}
+  </section>`;
+}
+
+async function fillPreviews() {
+  for (const r of revealRaces()) {
+    const el = document.getElementById(`pv-${r.id}`);
+    if (!el) continue;
+    try {
+      const [p] = await q(sb.rpc("purchase_preview", { r: r.id }));
+      if (!p.ok) {
+        el.className = "box warn";
+        el.innerHTML = `<b>一致：${decisionOf(r.id).horse_number}番</b><br>${esc(p.message)}`;
+        continue;
+      }
+      const late = now() > t(r.post_time) ? `<p class="muted">※発走時刻を過ぎています。押した時刻が記録に残ります。</p>` : "";
+      el.innerHTML = `
+        <b>購入：${p.horse_number}番の複勝に${yen(p.planned)}</b>
+        ${p.fraction ? `<br>端数 ${yen(p.fraction)} は貯金へ` : ""}
+        <p class="muted">馬券を買ったら「購入完了」を押してください。</p>
+        <label class="field">実際に買った金額（100円単位）
+          <input type="number" id="amt-${r.id}" value="${p.planned}" step="100" min="100" max="${p.planned}">
+        </label>
+        ${late}
+        <p class="error" id="berr-${r.id}"></p>
+        <div class="row">
+          <button class="primary" data-act="buy" data-id="${r.id}">購入完了</button>
+          <button data-act="nobuy" data-id="${r.id}">買わなかった</button>
+        </div>`;
+    } catch (e) {
+      el.className = "box ng";
+      el.textContent = friendly(e);
+    }
+  }
+}
+
+function betBlock(r, b) {
+  const by = `記録：${esc(nameOf(b.recorded_by))} ${mdhm(b.recorded_at)}`;
+  const late = b.recorded_late ? ` <span class="badge warn">発走後に記録（${hm(b.recorded_at)}）</span>` : "";
+  const undo = b.outcome === "pending" || b.outcome === "not_purchased"
+    ? `<button class="small" data-act="undo" data-id="${r.id}">記録を取り消す</button>` : "";
+  if (b.status === "not_purchased") {
+    return `<div class="box gray"><b>購入しなかった（資金は持ち越し）</b><br><span class="muted">${by}</span>${late}<br>${undo}</div>`;
+  }
+  const extra = [
+    b.fraction ? `端数 ${yen(b.fraction)} は貯金へ` : "",
+    b.planned_amount > b.actual_amount ? `買わなかった ${yen(b.planned_amount - b.actual_amount)} は持ち越し` : "",
+  ].filter(Boolean).join(" ・ ");
+  const head = `<b>購入済み：${b.horse_number}番の複勝 ${yen(b.actual_amount)}</b>${extra ? `<br>${extra}` : ""}<br><span class="muted">${by}</span>${late}`;
+  if (b.outcome === "pending") {
+    return `<div class="box ok">${head}</div>
+      <div class="box gray">結果待ち（レース後に自動で取得します）<br>${undo}
+        <details style="margin-top:6px"><summary class="muted">自動取得がうまくいかないとき：手で入力する</summary>
+          <label class="field">結果
+            <select id="mo-${r.id}"><option value="hit">的中</option><option value="miss">ハズレ</option><option value="refund">取消・除外（返還）</option></select>
+          </label>
+          <label class="field">払戻金の合計（的中のとき）<input type="number" id="mp-${r.id}" min="0" step="10"></label>
+          <p class="error" id="merr-${r.id}"></p>
+          <button data-act="manual" data-id="${r.id}">結果を記録する</button>
+        </details>
+      </div>`;
+  }
+  const res = {
+    hit: `<div class="box ok"><b>的中！ 払戻 ${yen(b.payout)}</b></div>`,
+    miss: `<div class="box ng"><b>ハズレ</b></div>`,
+    refund: `<div class="box gray"><b>出走取消・競走除外のため返還 ${yen(b.payout)}</b></div>`,
+  }[b.outcome] || "";
+  return `<div class="box ok">${head}</div>${res}`;
+}
+
+// ---------- 3. 記録画面 ----------
+function renderRecord() {
+  const f = D().fund;
+  const goal = D().settings.goal_amount;
+  const total = f.rolling + f.savings;
+  const pct = Math.min(100, Math.floor((total / goal) * 100));
+  const notPurchased = D().bets.filter((b) => b.status === "not_purchased").length;
+  const skips = D().decisions.filter((d) => d.decision === "skip").length + notPurchased;
+  const pendingRace = f.pending_race ? D().races.find((r) => r.id === f.pending_race) : null;
+  const over = f.rolling < 100 && !pendingRace
+    ? `<div class="box ng">転がし中の資金が100円未満になりました。（端数貯金 ${yen(f.savings)}）</div>` : "";
+
+  const hist = D().races
+    .filter((r) => decisionOf(r.id)?.revealed || (decisionOf(r.id)?.decision === "excluded" && t(r.deadline) < now()))
+    .sort((a, b) => byPost(b, a));
+
+  return `<section class="card">
+      <div class="muted">現在の資金</div>
+      <div class="big">${yen(total)}</div>
+      <div class="muted">転がし中 ${yen(f.rolling)} ＋ 端数貯金 ${yen(f.savings)}${pendingRace ? `<br>（${esc(pendingRace.name)} の結果待ち）` : ""}</div>
+      <div class="muted" style="margin-top:8px">目標 ${yen(goal)} まで ${pct}%</div>
+      <div class="bar"><div style="width:${pct}%"></div></div>
+      <div class="metrics">
+        <div><span class="muted">購入</span><b>${f.purchases}回</b></div>
+        <div><span class="muted">的中</span><b>${f.hits}回</b></div>
+        <div><span class="muted">見送り</span><b>${skips}回</b></div>
+      </div>
+      ${over}
+    </section>
+    <section class="card">
+      <h2>これまでのレース</h2>
+      ${hist.length ? hist.map(histRow).join("") : `<p class="muted">まだ記録はありません。</p>`}
+      <p class="muted">各行を押すと、二人の指名と理由が見られます。</p>
+    </section>`;
+}
+
+function histRow(r) {
+  const d = decisionOf(r.id);
+  const b = betOf(r.id);
+  let badge;
+  if (b?.outcome === "hit") badge = `<span class="badge ok">的中</span>`;
+  else if (b?.outcome === "miss") badge = `<span class="badge ng">ハズレ</span>`;
+  else if (b?.outcome === "refund") badge = `<span class="badge">返還</span>`;
+  else if (b?.outcome === "pending") badge = `<span class="badge info">結果待ち</span>`;
+  else if (b?.outcome === "not_purchased") badge = `<span class="badge">購入せず</span>`;
+  else if (d.decision === "excluded") badge = `<span class="badge">対象外</span>`;
+  else if (d.decision === "match") badge = `<span class="badge warn">購入待ち</span>`;
+  else badge = `<span class="badge">見送り</span>`;
+
+  const nums = ROLES.map((role) => {
+    const p = player(role);
+    const pk = p && picksOf(r.id).find((x) => x.user_id === p.user_id);
+    return `${esc(p?.display_name ?? "")}${pk ? (pk.horse_number ?? "見送") : "未"}`;
+  }).join(" / ");
+  let money = "";
+  if (b?.status === "purchased") {
+    money = ` ・ ${yen(b.actual_amount)}${b.payout != null ? ` → ${yen(b.payout)}` : ""}`;
+  }
+  const late = b?.recorded_late ? ` <span class="badge warn">発走後に記録（${hm(b.recorded_at)}）</span>` : "";
+  return `<details class="hist">
+    <summary><span>${md(r.post_time)} ${esc(r.name)}</span>${badge}</summary>
+    <div class="muted">${d.decision === "excluded" ? esc(d.note) : `${nums}${money}`}${late}</div>
+    ${d.decision === "excluded" ? "" : pickLines(r)}
+    ${d.decision !== "excluded" && d.decision !== "match" ? `<p class="muted">${esc(d.note)}</p>` : ""}
+  </details>`;
+}
+
+// ---------- 締め切りの残り時間 ----------
+let reloading = false;
+function tick() {
+  document.querySelectorAll(".cd").forEach((el) => {
+    const ms = t(el.dataset.to) - now();
+    if (ms <= 0) {
+      el.textContent = "（締め切りました）";
+      if (!reloading) { reloading = true; setTimeout(() => refresh().finally(() => { reloading = false; }), 1500); }
+      return;
+    }
+    const h = Math.floor(ms / 3600e3), m = Math.floor((ms % 3600e3) / 60e3), s = Math.floor((ms % 60e3) / 1000);
+    el.textContent = `あと ${h ? `${h}時間` : ""}${m}分${h ? "" : `${s}秒`}`;
+  });
+}
+setInterval(tick, 1000);
+
+async function refresh() {
+  try {
+    await loadAll();
+    render();
+  } catch (e) {
+    console.error(e);
+  }
+}
+// 1分ごとに最新の状態へ（入力中は更新しない）
+setInterval(() => {
+  const a = document.activeElement;
+  if (S.data && !S.busy && !(a && ["TEXTAREA", "INPUT", "SELECT"].includes(a.tagName))) refresh();
+}, 60e3);
+document.addEventListener("visibilitychange", () => { if (!document.hidden && S.data) refresh(); });
+
+// ---------- ボタン操作 ----------
+const val = (id) => document.getElementById(id)?.value ?? "";
+const showErr = (id, msg) => { const el = document.getElementById(id); if (el) el.textContent = msg; };
+
+async function act(fn, errId) {
+  if (S.busy) return;
+  S.busy = true;
+  try {
+    await fn();
+    await loadAll();
+    render();
+  } catch (e) {
+    showErr(errId, friendly(e));
+  } finally {
+    S.busy = false;
+  }
+}
+
+tabs.addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-tab]");
+  if (!b) return;
+  S.tab = b.dataset.tab;
+  render();
+  window.scrollTo(0, 0);
+});
+
+app.addEventListener("input", (e) => {
+  if (e.target.id === "reason") S.draft[e.target.dataset.id] = e.target.value;
+});
+
+app.addEventListener("change", (e) => {
+  if (e.target.dataset.act === "sel") {
+    S.sel[e.target.dataset.id] = Number(e.target.value);
+    const keep = document.getElementById("reason")?.value;
+    if (keep !== undefined) S.draft[e.target.dataset.id] = keep;
+    render();
+  }
+});
+
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-act]");
+  if (!b || b.dataset.act === "sel") return;
+  const id = b.dataset.id;
+  switch (b.dataset.act) {
+    case "login": {
+      const { error } = await sb.auth.signInWithPassword({ email: val("email").trim(), password: val("pw") });
+      if (error) return showLogin("メールアドレスかパスワードが違います");
+      return start();
+    }
+    case "logout":
+      await sb.auth.signOut();
+      S.data = null; S.tab = null;
+      return showLogin();
+    case "reload":
+      return start();
+    case "pickrace":
+      S.pickRace = id;
+      return render();
+    case "submit": {
+      const n = S.sel[id] !== undefined ? S.sel[id] : picksOf(id).find((p) => p.user_id === D().uid)?.horse_number;
+      const reason = val("reason").trim();
+      if (n == null) return showErr("perr", "馬を選んでください");
+      if (!reason) return showErr("perr", "理由を入力してください");
+      return act(async () => {
+        await q(sb.from("picks").upsert({ race_id: id, user_id: D().uid, horse_number: n, reason }, { onConflict: "race_id,user_id" }));
+        delete S.sel[id]; delete S.draft[id];
+      }, "perr");
+    }
+    case "skip": {
+      if (!confirm("このレースは「今回は見送る」で提出します。よろしいですか？")) return;
+      const reason = val("reason").trim();
+      return act(async () => {
+        await q(sb.from("picks").upsert({ race_id: id, user_id: D().uid, horse_number: null, reason }, { onConflict: "race_id,user_id" }));
+        delete S.sel[id]; delete S.draft[id];
+      }, "perr");
+    }
+    case "buy": {
+      const amt = Number(val(`amt-${id}`));
+      if (!amt || amt % 100 !== 0) return showErr(`berr-${id}`, "金額は100円単位で入力してください");
+      if (!confirm(`${yen(amt)} 購入したことを記録します。よろしいですか？`)) return;
+      return act(() => q(sb.rpc("confirm_purchase", { r: id, p_actual: amt })), `berr-${id}`);
+    }
+    case "nobuy":
+      if (!confirm("馬券を買わなかったことを記録します（資金は持ち越し）。よろしいですか？")) return;
+      return act(() => q(sb.rpc("mark_not_purchased", { r: id })), `berr-${id}`);
+    case "undo":
+      if (!confirm("この記録を取り消します。よろしいですか？")) return;
+      return act(() => q(sb.rpc("undo_bet", { r: id })), `merr-${id}`);
+    case "manual": {
+      const outcome = val(`mo-${id}`);
+      const payout = Number(val(`mp-${id}`) || 0);
+      if (outcome === "hit" && !payout) return showErr(`merr-${id}`, "払戻金の合計を入力してください");
+      if (!confirm("この内容で結果を記録します。よろしいですか？")) return;
+      return act(() => q(sb.from("results").upsert({
+        race_id: id, source: "manual", manual_outcome: outcome, manual_payout: outcome === "hit" ? payout : null,
+      }, { onConflict: "race_id" })), `merr-${id}`);
+    }
+  }
+});
+
+sb.auth.onAuthStateChange((event) => {
+  if (event === "SIGNED_OUT") showLogin();
+});
+
+start();

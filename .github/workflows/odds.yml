@@ -1,0 +1,27 @@
+# レース当日の人気・オッズを1時間ごとに更新する
+# 時刻は世界標準時（UTC）で書きます。日本時間 = UTC + 9時間
+name: odds
+
+on:
+  schedule:
+    - cron: "0 0-6 * * *"    # 毎日 9:00〜15:00 の毎時0分（日本時間）
+  workflow_dispatch: {}
+
+concurrency:
+  group: jra-access
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r scraper/requirements.txt
+      - run: python scraper/fetch_odds.py
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}

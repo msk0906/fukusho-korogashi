@@ -1,0 +1,29 @@
+# 今週のJRA重賞と出馬表を登録する
+# 時刻は世界標準時（UTC）で書きます。日本時間 = UTC + 9時間
+name: races
+
+on:
+  schedule:
+    - cron: "0 11 * * 5"     # 金曜 20:00（日本時間）
+    - cron: "30 23 * * *"    # 毎日 08:30（日本時間）
+    - cron: "0 3 * * *"      # 毎日 12:00（日本時間）
+  workflow_dispatch: {}      # 手動実行ボタン
+
+concurrency:
+  group: jra-access          # JRAへのアクセスが重ならないようにする
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r scraper/requirements.txt
+      - run: python scraper/fetch_races.py
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
