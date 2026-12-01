@@ -11,8 +11,9 @@ import os
 
 import requests
 
-URL = os.environ["SUPABASE_URL"].rstrip("/") + "/rest/v1"
-KEY = os.environ["SUPABASE_SERVICE_KEY"]
+# 前後の空白・改行を取り除いてから使う（貼り付けミス対策）
+URL = os.environ["SUPABASE_URL"].strip().rstrip("/") + "/rest/v1"
+KEY = os.environ["SUPABASE_SERVICE_KEY"].strip()
 
 
 def _headers(extra: dict | None = None) -> dict:
