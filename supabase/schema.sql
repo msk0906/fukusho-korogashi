@@ -283,19 +283,41 @@ from bets b
 join races r on r.id = b.race_id
 left join results x on x.race_id = b.race_id;
 
+-- 再挑戦（ハズレで0円になったとき、またはリタイアしたときに、初期資金を入れ直す）
+create table if not exists public.restarts (
+  id             bigserial primary key,
+  started_at     timestamptz not null default now(),   -- この時刻より後に発走するレースから新しい挑戦
+  initial_amount int not null,                         -- 新しい挑戦の初期資金
+  reason         text not null check (reason in ('bust', 'retire')),  -- bust=ハズレで0円 / retire=リタイア
+  ended_amount   int not null default 0,               -- 前の挑戦が終わったときの転がし中の資金
+  created_by     uuid default auth.uid()
+);
+
 -- 現在の資金（転がし中の金額・端数貯金・回数）
+--   転がし中の金額は、いちばん新しい再挑戦の後のレースだけで計算する。端数貯金と回数は全期間
 create or replace function public.fund_state()
 returns table (rolling int, savings int, pending_race text, purchases int, hits int, refunds int, misses int)
 language plpgsql stable security definer set search_path = public as $$
 declare
   s record;
+  restart_at timestamptz;
+  restart_amt int;
 begin
   if not is_player() then raise exception '利用者として登録されていません'; end if;
   select a.initial_amount into rolling from app_settings a where a.id = 1;
+  select x.started_at, x.initial_amount into restart_at, restart_amt from restarts x order by x.started_at desc limit 1;
+  if restart_at is not null then rolling := restart_amt; end if;
   savings := 0; purchases := 0; hits := 0; refunds := 0; misses := 0; pending_race := null;
   for s in select * from bet_settlements bs where bs.status = 'purchased' order by bs.post_time loop
     purchases := purchases + 1;
     savings := savings + coalesce(s.fraction, 0);
+    if restart_at is not null and s.post_time <= restart_at then   -- 前の挑戦のレース：回数だけ数える
+      if s.outcome = 'hit' then hits := hits + 1;
+      elsif s.outcome = 'refund' then refunds := refunds + 1;
+      elsif s.outcome = 'miss' then misses := misses + 1;
+      end if;
+      continue;
+    end if;
     if s.outcome = 'pending' then
       pending_race := s.race_id;
       rolling := s.planned_amount;           -- 結果待ち
@@ -459,6 +481,32 @@ begin
   return p_amount;
 end $$;
 
+-- 次の挑戦を始める（ハズレで0円のとき、またはリタイア）。結果待ち・購入の記録待ちがあるときはできない
+create or replace function public.start_challenge(p_amount int)
+returns int
+language plpgsql security definer set search_path = public as $$
+declare
+  f record;
+begin
+  if not is_player() then raise exception '利用者として登録されていません'; end if;
+  if p_amount is null or p_amount < 100 or p_amount > 10000000 or p_amount % 100 <> 0 then
+    raise exception '初期資金は100円以上、100円単位で入力してください';
+  end if;
+  if exists (select 1 from bet_settlements bs where bs.status = 'purchased' and bs.outcome = 'pending') then
+    raise exception '結果待ちのレースがあるため、まだやり直せません';
+  end if;
+  if exists (select 1 from races x
+              where x.post_time > now() - interval '30 days' and x.post_time <= now() + interval '7 days'
+                and not exists (select 1 from bets b where b.race_id = x.id)
+                and (select dd.decision from race_decision(x.id) dd) = 'match') then
+    raise exception '購入の記録（購入完了／買わなかった）が済んでいないレースがあります';
+  end if;
+  select * into f from fund_state();
+  insert into restarts (initial_amount, reason, ended_amount)
+  values (p_amount, case when f.rolling < 100 then 'bust' else 'retire' end, f.rolling);
+  return p_amount;
+end $$;
+
 -- ---------------------------------------------------------------------
 -- 5. 見てよい範囲のルール（RLS：行単位のアクセス制限）
 -- ---------------------------------------------------------------------
@@ -469,6 +517,10 @@ alter table public.horses       enable row level security;
 alter table public.picks        enable row level security;
 alter table public.bets         enable row level security;
 alter table public.results      enable row level security;
+alter table public.restarts     enable row level security;
+
+drop policy if exists restarts_read on public.restarts;
+create policy restarts_read on public.restarts for select to authenticated using (is_player());
 
 drop policy if exists settings_read on public.app_settings;
 create policy settings_read on public.app_settings for select to authenticated using (is_player());
@@ -517,7 +569,7 @@ create policy results_manual_update on public.results for update to authenticate
 -- ---------------------------------------------------------------------
 revoke all on all tables in schema public from anon;
 grant select on public.app_settings, public.players, public.races, public.horses,
-                public.picks, public.bets, public.results, public.bet_settlements to authenticated;
+                public.picks, public.bets, public.results, public.bet_settlements, public.restarts to authenticated;
 grant insert, update on public.picks, public.results to authenticated;
 grant all on all tables in schema public to service_role;
 
@@ -528,5 +580,5 @@ grant execute on function
   public.purchase_preview(text), public.confirm_purchase(text, int),
   public.mark_not_purchased(text), public.undo_bet(text),
   public.set_display_name(text), public.set_initial_amount(int),
-  public.set_goal_amount(int)
+  public.set_goal_amount(int), public.start_challenge(int)
   to authenticated;

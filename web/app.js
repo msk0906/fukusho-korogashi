@@ -181,7 +181,7 @@ const raceTitle = (r) => `${esc(shortName(r.name))} ${gradeBadge(r.grade)}`;
 
 async function loadAll() {
   const user = (await sb.auth.getUser()).data.user;
-  const [players, races, picks, status, decisions, bets, fundRows, settings, results] = await Promise.all([
+  const [players, races, picks, status, decisions, bets, fundRows, settings, results, restarts] = await Promise.all([
     q(sb.from("players").select("*")),
     q(sb.from("races").select("*").order("post_time", { ascending: false }).limit(500)),
     q(sb.from("picks").select("*")),
@@ -190,26 +190,60 @@ async function loadAll() {
     q(sb.from("bet_settlements").select("*")),
     q(sb.rpc("fund_state")),
     q(sb.from("app_settings").select("*").single()),
-    q(sb.from("results").select("race_id,top3,place_payouts")),
+    q(sb.from("results").select("race_id,top3,place_payouts,scratched")),
+    // 再挑戦の記録（SQLを実行する前でも動くように、読めなければ空にする）
+    sb.from("restarts").select("*").then((r) => (r.error ? [] : r.data || []), () => []),
   ]);
   const recentIds = races.filter((r) => t(r.post_time) > now() - 4 * 86400e3).map((r) => r.id);
   const horses = recentIds.length ? await q(sb.from("horses").select("*").in("race_id", recentIds)) : [];
+  S.loadedAt = Date.now();
   S.data = { uid: user.id, players, races, picks, status, decisions, bets, fund: fundRows[0], settings, horses, results,
-             streak: calcStreak(bets) };
+             restarts: [...restarts].sort((a, b) => t(a.started_at) - t(b.started_at)) };
+  S.data.timeline = fundTimeline();
+  S.data.streak = { current: S.data.timeline.streak, at: S.data.timeline.koroAt };
 }
 
-// 何コロ（何連続の的中）か。返還は数えずに続け、ハズレで0に戻る
-function calcStreak(bets) {
-  const at = {};
-  let n = 0;
-  bets.filter((b) => b.status === "purchased" && b.outcome !== "pending")
-    .sort((a, b) => t(a.post_time) - t(b.post_time))
-    .forEach((b) => {
-      if (b.outcome === "hit") n += 1;
-      else if (b.outcome === "miss") n = 0;
-      at[b.race_id] = n;
-    });
-  return { current: n, at };
+// 資金の流れ（挑戦ごと）。グラフ・自己ベスト・これまでの挑戦・何コロ に使う
+//  購入ごと：転がし中 = 払戻 ＋（予定額 − 実際に買った額）、端数は貯金へ。返還は数えずに続け、ハズレでコロは0に戻る
+function fundTimeline() {
+  const rs = D().restarts;
+  const bets = D().bets.filter((b) => b.status === "purchased" && b.outcome !== "pending")
+    .sort((a, b) => t(a.post_time) - t(b.post_time));
+  let rolling = D().settings.initial_amount, savings = 0, streak = 0, ci = 0;
+  const points = [{ label: "開始", total: rolling, kind: "start" }];
+  const koroAt = {};
+  const newCh = (no, initial, startIso) => ({ no, initial, start: startIso, max: initial, maxAt: startIso, maxKoro: 0, koroFrom: null, koroTo: null, end: null, reason: null, endAmount: null, curFrom: null });
+  const challenges = [newCh(1, rolling, null)];
+  let best = { total: rolling, at: null }, bestKoro = { n: 0, from: null, to: null }, bestOdds = null;
+  const startNext = () => {
+    const r = rs[ci], ch = challenges[challenges.length - 1];
+    ch.end = r.started_at; ch.reason = r.reason; ch.endAmount = r.ended_amount;
+    rolling = r.initial_amount; streak = 0; ci += 1;
+    challenges.push(newCh(ci + 1, rolling, r.started_at));
+    points.push({ label: `第${ci + 1}回 開始`, total: rolling + savings, kind: "start" });
+  };
+  for (const b of bets) {
+    while (ci < rs.length && t(b.post_time) > t(rs[ci].started_at)) startNext();
+    const ch = challenges[challenges.length - 1];
+    savings += b.fraction || 0;
+    rolling = (b.payout ?? 0) + ((b.planned_amount ?? b.actual_amount) - b.actual_amount);
+    if (b.outcome === "hit") {
+      streak += 1;
+      if (streak === 1) ch.curFrom = b.post_time;
+      const odds = b.actual_amount ? b.payout / b.actual_amount : 0;
+      if (!bestOdds || odds > bestOdds.odds) bestOdds = { odds, race_id: b.race_id, number: b.horse_number };
+    } else if (b.outcome === "miss") streak = 0;
+    koroAt[b.race_id] = streak;
+    if (streak > ch.maxKoro) { ch.maxKoro = streak; ch.koroFrom = ch.curFrom; ch.koroTo = b.post_time; }
+    if (streak > bestKoro.n) bestKoro = { n: streak, from: ch.curFrom, to: b.post_time };
+    const total = rolling + savings;
+    if (rolling > ch.max) { ch.max = rolling; ch.maxAt = b.post_time; }
+    if (total > best.total) best = { total, at: b.post_time };
+    const race = D().races.find((x) => x.id === b.race_id);
+    points.push({ label: race ? `${md(race.post_time)} ${shortName(race.name)}` : "", total, kind: b.outcome });
+  }
+  while (ci < rs.length) startNext();
+  return { points, challenges, streak, koroAt, best, bestKoro, bestOdds };
 }
 
 // 3着以内の馬（レース結果）
@@ -240,7 +274,6 @@ async function start() {
   const me = D().players.find((p) => p.user_id === D().uid);
   if (!me) return showNotPlayer();
   who.innerHTML = `<button class="name" data-act="rename" title="表示名を変更">${esc(me.display_name)}</button>`;
-  logoutBox.innerHTML = `<button class="small" data-act="logout">ログアウト</button>`;
   if (me.name_set === false) return showNameSetup(false);   // 初回ログイン：表示名を決める
   tabs.hidden = false;
   if (!S.tab) S.tab = defaultTab();
@@ -264,6 +297,7 @@ function showNameSetup(canCancel) {
         <button class="primary" data-act="savename">決定</button>
         ${canCancel ? `<button data-act="cancelname">やめる</button>` : ""}
       </div>
+      ${canCancel ? `<div class="logout-line"><span class="muted">この端末からログアウト</span><button class="small danger" data-act="logout">ログアウト</button></div>` : ""}
     </section>`;
 }
 
@@ -313,10 +347,13 @@ function openRaces() {
   return D().races.filter((r) => t(r.deadline) > now() && !decisionOf(r.id)?.revealed).sort(byPost);
 }
 
+// 指名タブのいちばん上：まとめて読み込み直すボタン
+const refreshBar = () => `<div class="refresh-bar"><span class="muted">最終更新 ${S.loadedAt ? mdhm(new Date(S.loadedAt).toISOString()) : "-"}</span><button class="small" data-act="refreshall">${S.refreshing ? "更新中…" : "↻ 最新に更新"}</button></div>`;
+
 function renderPick() {
   const open = openRaces();
   if (!open.length) {
-    return `<section class="card"><p>いま指名できるレースはありません。</p>
+    return `${refreshBar()}<section class="card"><p>いま指名できるレースはありません。</p>
       <p class="muted">週末の重賞は金曜の夜に自動で登録されます。結果は「発表」「記録」で見られます。</p></section>`;
   }
   // 日にち → 競馬場 → レース の順に選ぶ
@@ -400,7 +437,7 @@ function renderPick() {
       ${mineText}`;
   }
 
-  return `${chips}
+  return `${refreshBar()}${chips}
     <section class="card">
       <h2>${raceTitle(r)} ${stTag(r)}</h2>
       ${numbered.length && confirmed ? "" : `<div class="muted">枠順の発表 ${drawInfo(r)}</div>`}
@@ -533,6 +570,156 @@ function betBlock(r, b) {
   return `<div class="box ok">${head}</div>${res}${top3Block(r.id)}`;
 }
 
+// ---------- 記録画面の追加機能 ----------
+const resultOf = (id) => (D().results || []).find((x) => x.race_id === id && x.top3?.length);
+const placeOf = (id, n) => resultOf(id)?.top3?.find((h) => h.number === n)?.place ?? null;
+const pickOf = (raceId, userId) => D().picks.find((p) => p.race_id === raceId && p.user_id === userId);
+const revealedRaces = () => D().races.filter((r) => decisionOf(r.id)?.revealed && decisionOf(r.id)?.decision !== "excluded")
+  .sort((a, b) => t(a.post_time) - t(b.post_time));
+
+// 資金の推移グラフ（点を押すとレース名と金額）
+function fundChart() {
+  const pts = D().timeline.points;
+  if (pts.length < 2) return `<p class="muted">購入の記録がたまると、ここにグラフが出ます。</p>`;
+  const goal = D().settings.goal_amount;
+  const maxV = Math.max(...pts.map((p) => p.total), 1);
+  const showGoal = goal <= maxV * 1.6;          // 目標が遠すぎると線が潰れるので、近づいてから目標の線を出す
+  const top = Math.max(maxV, showGoal ? goal : 0) * 1.1;
+  const W = 320, H = 150, L = 36, R = 8, T = 16, B = 128;
+  const x = (i) => L + (i * (W - L - R)) / Math.max(pts.length - 1, 1);
+  const y = (v) => B - (v / top) * (B - T);
+  const line = pts.map((p, i) => `${x(i).toFixed(1)},${y(p.total).toFixed(1)}`).join(" ");
+  const sel = S.chartSel != null && pts[S.chartSel] ? S.chartSel : pts.length - 1;
+  const mid = Math.round(top / 2 / 1000) * 1000;
+  const fmtK = (v) => (v >= 10000 ? `${(v / 10000).toFixed(v % 10000 ? 1 : 0)}万` : v.toLocaleString("ja-JP"));
+  const dots = pts.map((p, i) => {
+    const c = p.kind === "miss" ? "var(--ng)" : p.kind === "start" ? "var(--muted)" : "var(--accent)";
+    return `<circle cx="${x(i).toFixed(1)}" cy="${y(p.total).toFixed(1)}" r="${i === sel ? 5 : 3.2}" fill="${c}"></circle>
+      <rect x="${(x(i) - 9).toFixed(1)}" y="${T - 6}" width="18" height="${B - T + 12}" fill="transparent" data-act="chartpt" data-id="${i}" style="cursor:pointer"></rect>`;
+  }).join("");
+  const p = pts[sel];
+  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="資金の推移">
+      ${showGoal ? `<line x1="${L}" y1="${y(goal)}" x2="${W - R}" y2="${y(goal)}" stroke="#ef9f27" stroke-dasharray="4 3"></line>
+        <text x="${W - R}" y="${y(goal) - 4}" text-anchor="end" font-size="10" fill="#ef9f27">目標 ${yen(goal)}</text>` : ""}
+      <line x1="${L}" y1="${B}" x2="${W - R}" y2="${B}" stroke="var(--line)"></line>
+      <line x1="${L}" y1="${y(mid)}" x2="${W - R}" y2="${y(mid)}" stroke="var(--line)" stroke-dasharray="2 3"></line>
+      <text x="${L - 4}" y="${B + 3}" text-anchor="end" font-size="10" fill="var(--muted)">0</text>
+      <text x="${L - 4}" y="${y(mid) + 3}" text-anchor="end" font-size="10" fill="var(--muted)">${fmtK(mid)}</text>
+      <polyline points="${line}" fill="none" stroke="var(--accent)" stroke-width="2"></polyline>
+      ${dots}
+    </svg>
+    <div class="chart-sel"><span>${esc(p.label)}</span><b>${yen(p.total)}</b></div>
+    <p class="muted">点を押すと、そのときのレースと金額が出ます。赤い点はハズレ、灰色の点は挑戦の開始。</p>`;
+}
+
+// 兄弟対決：一致しなかったレースで、自分の馬だけが3着以内なら勝ち（両方なら着順が上のほう）
+function rivalry() {
+  const a = player("ani"), b = player("otouto");
+  if (!a || !b) return "";
+  const st = { [a.user_id]: { picks: 0, top3: 0, judged: 0, win: 0 }, [b.user_id]: { picks: 0, top3: 0, judged: 0, win: 0 } };
+  let draw = 0;
+  for (const r of revealedRaces()) {
+    const res = resultOf(r.id);
+    const pa = pickOf(r.id, a.user_id)?.horse_number, pb = pickOf(r.id, b.user_id)?.horse_number;
+    [[a, pa], [b, pb]].forEach(([pl, n]) => {
+      if (n == null) return;
+      st[pl.user_id].picks += 1;
+      if (res) { st[pl.user_id].judged += 1; if (placeOf(r.id, n)) st[pl.user_id].top3 += 1; }
+    });
+    if (!res || pa == null || pb == null || pa === pb) continue;
+    const xa = placeOf(r.id, pa) ?? 99, xb = placeOf(r.id, pb) ?? 99;
+    if (xa < xb) st[a.user_id].win += 1; else if (xb < xa) st[b.user_id].win += 1; else draw += 1;
+  }
+  const pct = (o) => (o.judged ? Math.round((o.top3 / o.judged) * 100) : 0);
+  const A = st[a.user_id], Bs = st[b.user_id];
+  return `<section class="card">
+      <h2>兄弟対決</h2>
+      <div class="vs"><div><div class="muted">${esc(a.display_name)}</div><div class="vs-n">${A.win}</div></div><div class="muted">勝ち数</div><div><div class="muted">${esc(b.display_name)}</div><div class="vs-n">${Bs.win}</div></div></div>
+      <table class="vs-table">
+        <tr><td>指名したレース</td><td>${A.picks}</td><td>${Bs.picks}</td></tr>
+        <tr><td>指名馬が3着以内</td><td>${A.top3}回（${pct(A)}%）</td><td>${Bs.top3}回（${pct(Bs)}%）</td></tr>
+      </table>
+      <p class="muted">勝ち：一致しなかったレースで、自分の馬だけが3着以内（両方入れば着順が上のほう）。引き分け ${draw}</p>
+    </section>`;
+}
+
+// 自己ベスト
+function personalBests() {
+  const tl = D().timeline;
+  if (tl.points.length < 2) return "";
+  const o = tl.bestOdds;
+  const oRace = o ? D().races.find((x) => x.id === o.race_id) : null;
+  const short = (iso) => (iso ? md(iso).slice(5, 10) : "");
+  return `<section class="card">
+      <h2>自己ベスト</h2>
+      <div class="bests">
+        <div><span class="muted">最高資金</span><b>${yen(tl.best.total)}</b><small>${tl.best.at ? md(tl.best.at).slice(0, 10) : "開始時"}</small></div>
+        <div><span class="muted">最長コロ</span><b>${tl.bestKoro.n}コロ</b><small>${tl.bestKoro.n ? `${short(tl.bestKoro.from)}〜${short(tl.bestKoro.to)}` : "-"}</small></div>
+        <div><span class="muted">最高の複勝</span><b>${o ? `${o.odds.toFixed(1)}倍` : "-"}</b><small>${oRace ? `${esc(shortName(oRace.name))}<br>${esc(horseName(oRace.id, o.number))}` : ""}</small></div>
+      </div>
+    </section>`;
+}
+
+// もしも一人で転がしていたら（自分の指名だけで複勝を買い続けた場合。端数は除く）
+function soloWorld() {
+  const init = D().settings.initial_amount;
+  const races = revealedRaces();
+  const sim = (pl) => {
+    let roll = init, best = init, koro = 0, round = 1, endedAt = null, bets = 0;
+    for (const r of races) {
+      const res = (D().results || []).find((x) => x.race_id === r.id && x.place_payouts);
+      const n = pickOf(r.id, pl.user_id)?.horse_number;
+      if (!res || !resultOf(r.id) || n == null) continue;
+      if (roll < 100) { round += 1; roll = init; koro = 0; endedAt = null; }
+      const stake = Math.floor(roll / 100) * 100;
+      const pp = res.place_payouts?.[String(n)];
+      bets += 1;
+      if ((res.scratched || []).includes(n)) roll = stake;               // 出走取消は返還
+      else if (pp) { roll = Math.floor((stake * pp) / 100); koro += 1; } // 的中
+      else { roll = 0; koro = 0; endedAt = r.post_time; }                // ハズレ
+      best = Math.max(best, roll);
+    }
+    const status = !bets ? "まだ指名の記録がありません"
+      : roll < 100 ? `${md(endedAt).slice(5, 10)} ハズレで終了<br>次のレースから${yen(init)}でやり直し`
+      : koro ? `いま ${koro}コロ中` : "転がし中";
+    return `<div class="solo"><div class="solo-n">${esc(pl.display_name)}${round > 1 ? ` <span class="muted">挑戦${round}回目</span>` : ""}</div>
+      <div class="solo-v">${yen(roll)}</div><div class="muted">${status}<br>最高 ${yen(best)}</div></div>`;
+  };
+  const ps = ROLES.map(player).filter(Boolean);
+  return `<section class="card">
+      <h2>もしも一人で転がしていたら</h2>
+      <p class="muted">初期資金 ${yen(init)} から、自分の指名だけで複勝を買い続けていたら（端数は除く）</p>
+      <div class="solo-grid">${ps.map(sim).join("")}</div>
+    </section>`;
+}
+
+// これまでの挑戦・リタイア
+function challengesCard(f, pendingRace) {
+  const chs = D().timeline.challenges;
+  const cur = chs[chs.length - 1];
+  if (f.purchases === 0 && chs.length === 1) return "";
+  const canRetire = f.purchases > 0 && f.rolling >= 100 && !pendingRace;
+  const retire = !canRetire ? "" : S.retire
+    ? `<div class="box gray">
+        <label class="field" style="margin-top:0">次の初期資金（100円単位）<input type="number" id="chamt" value="${D().settings.initial_amount}" step="100" min="100"></label>
+        <p class="muted">いまの転がし中の資金（${yen(f.rolling)}）はここで確定し、記録に残ります。</p>
+        <p class="error" id="cherr"></p>
+        <div class="row"><button class="primary" data-act="startch">リタイアして第${cur.no + 1}回挑戦を始める</button><button data-act="cancelretire">やめる</button></div>
+      </div>`
+    : `<button class="small" data-act="retire">リタイアしてやり直す</button>`;
+  const rows = [...chs].reverse().map((c) => {
+    const range = `${c.start ? md(c.start).slice(0, 10) : "最初"}〜${c.end ? md(c.end).slice(5, 10) : ""}`;
+    const how = c.end ? (c.reason === "bust" ? "ハズレで終了" : `リタイア（${yen(c.endAmount)}）`) : "";
+    return `<div class="ch-row"><span>第${c.no}回 ${c.end ? `<span class="muted">${range}</span>` : `<span class="badge info">挑戦中</span>`}</span>
+      <span class="muted">最高 ${yen(c.max)} ・ ${c.maxKoro}コロ${how ? ` ・ ${how}` : ""}</span></div>`;
+  }).join("");
+  return `<section class="card">
+      <h2>これまでの挑戦</h2>
+      ${rows}
+      <div style="margin-top:10px">${retire}</div>
+    </section>`;
+}
+
 // ---------- 3. 記録画面 ----------
 function renderRecord() {
   const f = D().fund;
@@ -564,15 +751,19 @@ function renderRecord() {
   const notPurchased = D().bets.filter((b) => b.status === "not_purchased").length;
   const skips = D().decisions.filter((d) => d.decision === "skip").length + notPurchased;
   const pendingRace = f.pending_race ? D().races.find((r) => r.id === f.pending_race) : null;
-  const over = f.rolling < 100 && !pendingRace
-    ? `<div class="box ng">転がし中の資金が100円未満になりました。（端数貯金 ${yen(f.savings)}）</div>` : "";
+  const chNo = D().timeline.challenges.length;
+  const over = f.rolling < 100 && !pendingRace && f.purchases > 0
+    ? `<div class="box ng">ハズレで転がし中の資金が0円になりました。（端数貯金 ${yen(f.savings)}）<br>初期資金を入れて、次の挑戦を始められます。
+        <label class="field">次の初期資金（100円単位）<input type="number" id="chamt" value="${D().settings.initial_amount}" step="100" min="100"></label>
+        <p class="error" id="cherr"></p>
+        <button class="primary" data-act="startch" style="width:100%">第${chNo + 1}回挑戦を始める</button></div>` : "";
 
   const hist = D().races
     .filter((r) => decisionOf(r.id)?.revealed || (decisionOf(r.id)?.decision === "excluded" && t(r.deadline) < now()))
     .sort((a, b) => byPost(b, a));
 
   return `<section class="card">
-      <div class="muted">現在の資金</div>
+      <div class="muted">現在の資金${D().restarts.length ? ` <span class="badge info">第${chNo}回挑戦</span>` : ""}</div>
       <div class="big">${yen(total)}</div>
       <div class="muted">転がし中 ${yen(f.rolling)} ＋ 端数貯金 ${yen(f.savings)}${pendingRace ? `<br>（${esc(shortName(pendingRace.name))} の結果待ち）` : ""}</div>
       ${streak > 0 ? `<div class="koro-banner">${streak}コロ成功中！</div>` : ""}
@@ -587,6 +778,14 @@ function renderRecord() {
       </div>
       ${over}
     </section>
+    <section class="card">
+      <h2>資金の推移</h2>
+      ${fundChart()}
+    </section>
+    ${rivalry()}
+    ${personalBests()}
+    ${soloWorld()}
+    ${challengesCard(f, pendingRace)}
     <section class="card">
       <h2>これまでのレース</h2>
       ${hist.length ? hist.map(histRow).join("") : `<p class="muted">まだ記録はありません。</p>`}
@@ -802,6 +1001,33 @@ document.addEventListener("click", async (e) => {
         S.editInit = false;
       }, "ierr");
     }
+    case "chartpt":
+      S.chartSel = Number(id);
+      return render();
+    case "retire":
+      S.retire = true;
+      return render();
+    case "cancelretire":
+      S.retire = false;
+      return render();
+    case "startch": {
+      const amt = Number(val("chamt"));
+      if (!amt || amt < 100 || amt % 100 !== 0) return showErr("cherr", "100円以上、100円単位で入力してください");
+      const n = D().timeline.challenges.length + 1;
+      if (!confirm(`初期資金 ${yen(amt)} で第${n}回挑戦を始めます。よろしいですか？`)) return;
+      return act(async () => {
+        await q(sb.rpc("start_challenge", { p_amount: amt }));
+        S.retire = false;
+        S.chartSel = null;
+      }, "cherr");
+    }
+    case "refreshall":
+      if (S.refreshing) return;
+      S.refreshing = true;
+      render();
+      try { await loadAll(); } catch (e) { console.error(e); }
+      S.refreshing = false;
+      return render();
     case "editgoal":
       S.editGoal = true;
       return render();

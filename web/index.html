@@ -5,11 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <title>複勝ころがし</title>
-  <link rel="stylesheet" href="style.css?v=20261202h">
+  <link rel="stylesheet" href="style.css?v=20261203b">
 </head>
 <body>
   <header class="top">
-    <h1>複勝ころがし</h1>
+    <div class="brand"><h1>複勝ころがし</h1><span class="subtitle">〜 意見が合えば、いざ勝負 〜</span></div>
     <div class="top-right">
       <span id="who"></span>
       <button class="small help-btn" data-act="help">使い方</button>
@@ -55,11 +55,32 @@
       <div class="hcard">
         <h3>指名のしかた</h3>
         <ol class="steps">
-          <li>「指名」を開き、日にち → 競馬場を選ぶ</li>
-          <li>馬を1頭選ぶ（枠順が反映されると選べます）</li>
-          <li>理由を書く（<b>必須</b>。相手が納得できるように短く）</li>
-          <li>「○番で提出」を押す</li>
+          <li>「指名」を開き、日にち → 競馬場を選ぶ
+            <div class="hpic" aria-hidden="true">
+              <div class="hp-tabs"><span class="on hp-ring">2026/12/05(土)</span><span>2026/12/06(日)</span></div>
+              <span class="hp-chip on hp-ring">中山</span> <span class="hp-chip">阪神</span>
+            </div>
+          </li>
+          <li>馬を1頭選ぶ（枠順が反映されると選べます）
+            <div class="hpic" aria-hidden="true">
+              <div class="hp-row"><span class="hp-radio"></span><span class="no w1">1</span><span><b>サンプルアロー</b><small>牡 4歳 ・ 騎手A</small></span><span>5.2</span></div>
+              <div class="hp-row sel hp-ring"><span class="hp-radio on"></span><span class="no w3">3</span><span><b>ミホンクラウン</b><small>牡 5歳 ・ 騎手C</small></span><span>3.4</span></div>
+            </div>
+          </li>
+          <li>理由を書く（<b>必須</b>。相手が納得できるように短く）
+            <div class="hpic" aria-hidden="true">
+              <small>理由（必須）</small>
+              <div class="hp-input hp-ring">前走の内容が良く、コースも得意</div>
+            </div>
+          </li>
+          <li>「○番で提出」を押す
+            <div class="hpic" aria-hidden="true">
+              <span class="hp-btn primary hp-ring">3番で提出</span> <span class="hp-btn">今回は見送る</span>
+              <div class="hp-done">あなたの提出：3番 ミホンクラウン</div>
+            </div>
+          </li>
         </ol>
+        <p class="hnote">オレンジの枠は「ここを押す」の目印です（画面は見本です）。</p>
         <ul class="tips">
           <li>締め切りまでは何度でも変更できます</li>
           <li>相手の馬番は締め切りまで見えません（「提出済み／まだ」だけ見えます）</li>
@@ -104,7 +125,7 @@
           <li>最新のオッズは <a href="https://www.jra.go.jp/" target="_blank" rel="noopener">JRA公式サイト</a> で確認</li>
           <li>結果が入らないときは「発表」画面の「手で入力する」</li>
           <li>表示名は、右上の自分の名前をタップして変更</li>
-          <li>初期資金は「記録」画面の「変更」から（最初の購入の前だけ）</li>
+          <li>初期資金は「記録」画面の「変更」から（最初の購入の前だけ）。ハズレで0円になったとき（または「リタイアしてやり直す」）は、記録画面で初期資金を入れて次の挑戦を始められます</li>
         </ul>
       </div>
 
@@ -113,6 +134,6 @@
   </div>
 
   <script src="config.js"></script>
-  <script type="module" src="app.js?v=20261202h"></script>
+  <script type="module" src="app.js?v=20261203b"></script>
 </body>
 </html>

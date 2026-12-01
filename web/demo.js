@@ -22,6 +22,7 @@ const races = [
   race("R1", "見本賞", "G3", "東京", 11, N + 0.5 * H, N - 0.5 * H),
   race("P1", "練習ステークス", "G2", "京都", 11, N - 3 * 86400e3, N - 3 * 86400e3 - 0.7 * H),
   race("P2", "おためし記念", "G3", "東京", 11, N - 10 * 86400e3, N - 10 * 86400e3 - 0.7 * H),
+  race("P3", "見習いカップ", "G3", "阪神", 11, N - 5 * 86400e3, N - 5 * 86400e3 - 0.7 * H),
 ];
 const NAMES = ["サンプルアロー", "テストブリーズ", "ミホンクラウン", "レイダイヤ", "カリノスター", "ダミーウインド", "イメージボルト", "モックライト"];
 const SEX = ["牡4", "牝3", "牡5", "セ6", "牝4", "牡3", "牡5", "牝5"];
@@ -55,13 +56,21 @@ const T = {
     { race_id: "P1", user_id: BRO, horse_number: 3, reason: "同じく" },
     { race_id: "P2", user_id: ME, horse_number: 2, reason: "穴狙い" },
     { race_id: "P2", user_id: BRO, horse_number: 2, reason: "調子が上向き" },
+    { race_id: "P3", user_id: ME, horse_number: 1, reason: "距離が合う" },
+    { race_id: "P3", user_id: BRO, horse_number: 4, reason: "人気がなくても力はある" },
   ],
   bet_settlements: [
-    { race_id: "P2", status: "purchased", outcome: "miss", actual_amount: 10000, planned: 10000, horse_number: 2, post_time: races[5].post_time, recorded_by: BRO, recorded_at: races[5].post_time },
-    { race_id: "P1", status: "purchased", outcome: "hit", actual_amount: 10000, planned: 10000, horse_number: 3, post_time: races[4].post_time, recorded_by: BRO, recorded_at: races[4].post_time, payout: 18000 },
+    { race_id: "P2", status: "purchased", outcome: "miss", actual_amount: 10000, planned_amount: 10000, fraction: 0, horse_number: 2, post_time: races[5].post_time, recorded_by: BRO, recorded_at: races[5].post_time, payout: 0 },
+    { race_id: "P1", status: "purchased", outcome: "hit", actual_amount: 10000, planned_amount: 10000, fraction: 0, horse_number: 3, post_time: races[4].post_time, recorded_by: BRO, recorded_at: races[4].post_time, payout: 32000 },
   ],
   app_settings: { id: 1, initial_amount: 10000, goal_amount: 100000 },
-  results: [{ race_id: "P1", top3: top3(5, 3, 1) }, { race_id: "P2", top3: top3(1, 7, 4) }],
+  results: [
+    { race_id: "P1", top3: top3(5, 3, 1), place_payouts: { 5: 180, 3: 320, 1: 250 }, scratched: [] },
+    { race_id: "P2", top3: top3(1, 7, 4), place_payouts: { 1: 180, 7: 320, 4: 250 }, scratched: [] },
+    { race_id: "P3", top3: top3(4, 6, 2), place_payouts: { 4: 180, 6: 320, 2: 250 }, scratched: [] },
+  ],
+  // おためし記念のハズレのあと、第2回挑戦を始めた例
+  restarts: [{ id: 1, started_at: iso(N - 9 * 86400e3), initial_amount: 10000, reason: "bust", ended_amount: 0 }],
   horses: [...horses("D1", true), ...horses("D2", true), ...horses("D3", false), ...horses("R1", true)],
 };
 const RPC = {
@@ -72,8 +81,25 @@ const RPC = {
     { race_id: "R1", revealed: true, decision: "match", horse_number: 1, note: "" },
     { race_id: "P1", revealed: true, decision: "match", horse_number: 3, note: "" },
     { race_id: "P2", revealed: true, decision: "match", horse_number: 2, note: "" },
+    { race_id: "P3", revealed: true, decision: "skip", horse_number: null, note: "指名が一致しませんでした（見送り）" },
   ],
-  fund_state: () => [{ rolling: 18000, savings: 0, pending_race: null, purchases: 2, hits: 1 }],
+  // 本番の fund_state と同じ考え方：いちばん新しい再挑戦の後のレースだけで転がし中の金額を出す
+  fund_state: () => {
+    const last = T.restarts[T.restarts.length - 1];
+    let rolling = last ? last.initial_amount : T.app_settings.initial_amount, savings = 0, purchases = 0, hits = 0;
+    for (const b of [...T.bet_settlements].sort((a, c) => Date.parse(a.post_time) - Date.parse(c.post_time))) {
+      purchases += 1; savings += b.fraction || 0;
+      if (b.outcome === "hit") hits += 1;
+      if (last && Date.parse(b.post_time) <= Date.parse(last.started_at)) continue;
+      rolling = b.payout + (b.planned_amount - b.actual_amount);
+    }
+    return [{ rolling, savings, pending_race: null, purchases, hits }];
+  },
+  start_challenge: (args) => {
+    const f = RPC.fund_state()[0];
+    T.restarts.push({ id: T.restarts.length + 1, started_at: new Date().toISOString(), initial_amount: args.p_amount, reason: f.rolling < 100 ? "bust" : "retire", ended_amount: f.rolling });
+    return args.p_amount;
+  },
   purchase_preview: () => [{ ok: true, horse_number: 1, planned: 18000, fraction: 0 }],
 };
 const DEMO_MSG = "検証用の画面なので、この操作は保存されません";
@@ -103,7 +129,7 @@ function query(table) {
 export function createClient() {
   return {
     from: query,
-    rpc: (name) => Promise.resolve(RPC[name] ? { data: RPC[name](), error: null } : { data: null, error: { message: DEMO_MSG } }),
+    rpc: (name, args) => Promise.resolve(RPC[name] ? { data: RPC[name](args || {}), error: null } : { data: null, error: { message: DEMO_MSG } }),
     auth: {
       getSession: async () => ({ data: { session: { demo: true } } }),
       getUser: async () => ({ data: { user: { id: ME } } }),
