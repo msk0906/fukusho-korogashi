@@ -24,22 +24,40 @@ export function horseSvg({ body = "#BA7517", mane = "#633806", zek = "#E24B4A", 
   </svg>`;
 }
 
-// ---------- 2. 雪玉ころがし（コロ数で雪玉が大きく、馬が速く） ----------
-const TITLES = ["ちびダルマ", "ころころ雪玉", "転がり始め", "坂道スノーボール", "雪だるま見習い", "大玉ころがし",
-  "止まらない大雪玉", "止まらない大雪玉", "雪崩注意報", "雪崩注意報", "伝説の大雪崩"];
-export const koroTitle = (n) => TITLES[Math.min(Math.max(n, 0), 10)];
+// 「自信あり！」ボタンの炎
+const flameRow = (n, h, color, step) => Array.from({ length: n }, (_, i) => {
+  const x = (i * 360) / n - 6, p = 360 / n + 12, y = 68 - h * (i % 2 ? 1 : 0.75);
+  return `<path d="M${x} 70 Q${x + p * 0.05} ${y + 20} ${x + p * 0.5} ${y} Q${x + p * 0.55} ${y + 16} ${x + p * 0.75} ${y + 18} Q${x + p} ${y + 36} ${x + p} 70Z" fill="${color}" style="animation-delay:-${((i * step) % 1).toFixed(2)}s"/>`;
+}).join("");
+export const flamesSvg = () => `<svg class="conf-fire" viewBox="0 0 360 68" preserveAspectRatio="none" aria-hidden="true">${flameRow(8, 64, "#A32D2D", 0.37)}${flameRow(9, 50, "#D85A30", 0.29)}${flameRow(11, 30, "#EF9F27", 0.41)}</svg>`;
 
-export function snowRun(n) {
-  const k = Math.min(Math.max(n, 0), 10);
-  const size = Math.round(10 + k * 8);
-  const dur = k ? 7 - k * 0.35 : 11;
+// ---------- 2. 雪玉ころがし（スタートから目標までを20段階。段階が上がるほど雪玉が大きく、馬が速い。5段階ごとに馬が1頭増える） ----------
+const TITLES = ["雪のひとつぶ", "ちびダルマ", "ころころ雪玉", "転がり始め", "ころがり加速",
+  "坂道スノーボール", "雪だるま見習い", "一人前の雪だるま", "雪だるま親方", "大玉ころがし",
+  "勢いづく大玉", "止まらない大雪玉", "山を下る大雪玉", "谷を越える大雪玉", "雪崩注意報",
+  "雪崩警報", "大雪崩", "山ごと大雪崩", "目標は目の前", "伝説の大雪崩"];
+const TEAM = [
+  {}, { body: "#854F0B", mane: "#412402", zek: "#378ADD" },
+  { body: "#B4B2A9", mane: "#5F5E5A", zek: "#639922" }, { body: "#444441", mane: "#2C2C2A", zek: "#EF9F27" },
+];
+// 資金の段階（1〜20）。スタートで1、目標達成で20。1段階ごとに同じ倍率で上がる
+export function snowStage(total, start, goal) {
+  if (total >= goal) return 20;
+  if (!(total > start) || !(start > 0)) return 1;
+  return Math.min(19, 1 + Math.floor((19 * Math.log(total / start)) / Math.log(goal / start) + 1e-9));
+}
+
+export function snowRun(n, stage) {
+  const size = Math.round(10 + ((stage - 1) * 80) / 19);
+  const dur = 7 - (stage - 1) * 0.18;
+  const team = TEAM.slice(0, Math.ceil(stage / 5)).reverse();
   // 1分ごとの再描画で走りが最初に戻らないよう、時刻から位置を合わせる
   const delay = -((Date.now() / 1000) % dur);
   return `<div class="snow-track" aria-hidden="true"><div class="snow-ground"></div>
-      <div class="snow-runner" style="animation-duration:${dur}s;animation-delay:${delay.toFixed(2)}s;--g:${k ? ".32s" : ".6s"}">
-        ${horseSvg()}<div class="snowball" style="width:${size}px;height:${size}px;animation-duration:${k ? 1 : 2.4}s"></div>
+      <div class="snow-runner" style="animation-duration:${dur}s;animation-delay:${delay.toFixed(2)}s">
+        ${team.map((h) => horseSvg(h)).join("")}<div class="snowball" style="width:${size}px;height:${size}px"></div>
       </div></div>
-    <div class="koro-banner">${n > 0 ? `${n}コロ成功中！` : "これから転がす"} <span class="koro-title">${koroTitle(n)}</span></div>`;
+    <div class="koro-banner">${n > 0 ? `${n}コロ成功中！` : "これから転がす"} <span class="koro-title">${TITLES[stage - 1]}</span></div>`;
 }
 
 // ---------- 全画面の重ね表示 ----------
@@ -271,7 +289,7 @@ export function playHit({ title, number, horse, rank, odds, stake, payout, koro 
       ${odds ? `<div class="fx-slide fx-odds" style="animation-delay:.65s">複勝 <b>${odds.toFixed(1)}倍</b></div>` : ""}
       <div class="fx-slide fx-sub" style="animation-delay:.8s;margin-top:10px">払い戻し</div>
       <div class="fx-slide fx-payline" style="animation-delay:.8s"><span class="from">${yenStr(stake)}</span><span class="fx-arrow">→</span><span class="to">${yenStr(stake)}</span></div>
-      ${koro ? `<div class="fx-slide fx-koro" style="animation-delay:2.4s">${koro}コロ達成！ 雪玉がひと回り大きくなった</div>` : ""}
+      ${koro ? `<div class="fx-slide fx-koro" style="animation-delay:2.4s">${koro}コロ達成！ 雪玉がまた転がった</div>` : ""}
       <button class="fx-slide fx-goal-close" style="animation-delay:2.6s" data-fx-close>閉じる</button>`;
     setTimeout(() => { panel.classList.remove("fx-shake"); void panel.offsetWidth; panel.classList.add("fx-shake"); }, 350);
     panel.insertAdjacentHTML("beforeend", coins(40)

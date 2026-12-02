@@ -23,7 +23,7 @@ if (DEMO) {
   throw new Error("config missing");
 }
 const sb = createClient(cfg.SUPABASE_URL, cfg.SUPABASE_KEY);
-const fx = await import("./fx.js?v=20261203f");
+const fx = await import("./fx.js?v=20261203g");
 
 // ---------- 状態 ----------
 const S = {
@@ -32,6 +32,7 @@ const S = {
   pickRace: null,
   draft: {},     // 入力途中の理由（自動更新で消えないように保存）
   sel: {},       // 選択途中の馬番
+  conf: {},      // 選択途中の「自信あり！」
   oddsMsg: {},   // 「オッズ更新」ボタンの結果メッセージ
   naming: false, // 表示名の入力画面を出しているか
   editInit: false, // 初期資金を編集中か
@@ -201,8 +202,12 @@ async function loadAll() {
   ]);
   const recentIds = races.filter((r) => t(r.post_time) > now() - 4 * 86400e3).map((r) => r.id);
   const horses = recentIds.length ? await q(sb.from("horses").select("*").in("race_id", recentIds)) : [];
+  // 購入した馬の名前（転がしの記録に使う。古いレースの分も読む。1回の件数に上限があるので分けて読む）
+  const betIds = bets.filter((b) => b.status === "purchased").map((b) => b.race_id);
+  const chunks = Array.from({ length: Math.ceil(betIds.length / 40) }, (_, i) => betIds.slice(i * 40, i * 40 + 40));
+  const betHorses = (await Promise.all(chunks.map((ids) => q(sb.from("horses").select("race_id,number,horse_name").in("race_id", ids))))).flat();
   S.loadedAt = Date.now();
-  S.data = { uid: user.id, players, races, picks, status, decisions, bets, fund: fundRows[0], settings, horses, results,
+  S.data = { betHorses, uid: user.id, players, races, picks, status, decisions, bets, fund: fundRows[0], settings, horses, results,
              restarts: [...restarts].sort((a, b) => t(a.started_at) - t(b.started_at)) };
   S.data.timeline = fundTimeline();
   S.data.streak = { current: S.data.timeline.streak, at: S.data.timeline.koroAt };
@@ -217,6 +222,7 @@ function fundTimeline() {
   let rolling = D().settings.initial_amount, savings = 0, streak = 0, ci = 0;
   const points = [{ label: "開始", total: rolling, kind: "start" }];
   const koroAt = {};
+  const ledger = [];   // 購入したレースの記録（転がしの記録）
   const newCh = (no, initial, startIso) => ({ no, initial, start: startIso, max: initial, maxAt: startIso, maxKoro: 0, koroFrom: null, koroTo: null, end: null, reason: null, endAmount: null, curFrom: null });
   const challenges = [newCh(1, rolling, null)];
   let best = { total: rolling, at: null }, bestKoro = { n: 0, from: null, to: null }, bestOdds = null;
@@ -232,6 +238,7 @@ function fundTimeline() {
     const ch = challenges[challenges.length - 1];
     savings += b.fraction || 0;
     rolling = (b.payout ?? 0) + ((b.planned_amount ?? b.actual_amount) - b.actual_amount);
+    const before = streak;
     if (b.outcome === "hit") {
       streak += 1;
       if (streak === 1) ch.curFrom = b.post_time;
@@ -239,6 +246,7 @@ function fundTimeline() {
       if (!bestOdds || odds > bestOdds.odds) bestOdds = { odds, race_id: b.race_id, number: b.horse_number };
     } else if (b.outcome === "miss") streak = 0;
     koroAt[b.race_id] = streak;
+    ledger.push({ bet: b, ch: ch.no, koro: b.outcome === "hit" ? streak : b.outcome === "miss" ? before + 1 : null });
     if (streak > ch.maxKoro) { ch.maxKoro = streak; ch.koroFrom = ch.curFrom; ch.koroTo = b.post_time; }
     if (streak > bestKoro.n) bestKoro = { n: streak, from: ch.curFrom, to: b.post_time };
     const total = rolling + savings;
@@ -248,7 +256,9 @@ function fundTimeline() {
     points.push({ label: race ? `${md(race.post_time)} ${shortName(race.name)}` : "", total, kind: b.outcome });
   }
   while (ci < rs.length) startNext();
-  return { points, challenges, streak, koroAt, best, bestKoro, bestOdds };
+  D().bets.filter((b) => b.status === "purchased" && b.outcome === "pending").sort((a, b) => t(a.post_time) - t(b.post_time))
+    .forEach((b) => ledger.push({ bet: b, ch: challenges.length, koro: streak + 1 }));
+  return { ledger, points, challenges, streak, koroAt, best, bestKoro, bestOdds };
 }
 
 // 3着以内の馬（レース結果）
@@ -415,6 +425,21 @@ function openRaces() {
 // 指名タブのいちばん上：まとめて読み込み直すボタン
 const refreshBar = () => `<div class="refresh-bar"><span class="muted">最終更新 ${S.loadedAt ? mdhm(new Date(S.loadedAt).toISOString()) : "-"}</span><button class="small" data-act="refreshall">${S.refreshing ? "更新中…" : "↻ 最新に更新"}</button></div>`;
 
+// 「自信あり！」（押している途中の状態がなければ、提出済みの内容）
+const CONF_TAG = ` <span class="conf-tag">👍 自信あり！</span>`;
+const confOf = (id) => S.conf[id] ?? !!picksOf(id).find((p) => p.user_id === D().uid)?.confident;
+const submitLabel = (n, conf) => (n == null ? "馬を選んで提出" : `${n}番${conf ? "・自信あり！" : ""}で提出`);
+// 指名を保存する。データベースに「自信あり！」の列がまだないときも、指名だけは保存する
+async function savePick(row) {
+  const up = (x) => sb.from("picks").upsert(x, { onConflict: "race_id,user_id" });
+  const res = await up(row);
+  if (!res.error) return;
+  if (!/confident/.test(res.error.message ?? "")) return q(Promise.resolve(res));
+  const { confident, ...rest } = row;
+  await q(up(rest));
+  if (confident) alert("指名は提出しましたが、「自信あり！」は保存できませんでした。データベースの更新が必要です。");
+}
+
 function renderPick() {
   const open = openRaces();
   if (!open.length) {
@@ -472,6 +497,7 @@ function renderPick() {
   } else {
     const selected = S.sel[r.id] !== undefined ? S.sel[r.id] : mine?.horse_number ?? null;
     const reason = S.draft[r.id] !== undefined ? S.draft[r.id] : mine?.reason ?? "";
+    const conf = confOf(r.id);
     const rows = numbered.map((h) => {
       const on = selected === h.number;
       const waku = h.waku ?? wakuOf(h.number, numbered.length);
@@ -485,7 +511,7 @@ function renderPick() {
       </label>`;
     }).join("");
     const mineText = mine
-      ? `<div class="box ok">あなたの提出：${mine.horse_number == null ? "今回は見送る" : `${mine.horse_number}番 ${esc(horseName(r.id, mine.horse_number))}`}<br><span class="muted">締め切り（${hm(r.deadline)}）までは何度でも変更できます。二人の指名は締め切りの時刻に公開されます</span></div>`
+      ? `<div class="box ok">あなたの提出：${mine.horse_number == null ? "今回は見送る" : `${mine.horse_number}番 ${esc(horseName(r.id, mine.horse_number))}${mine.confident ? CONF_TAG : ""}`}<br><span class="muted">締め切り（${hm(r.deadline)}）までは何度でも変更できます。二人の指名は締め切りの時刻に公開されます</span></div>`
       : "";
     const canRefresh = r.race_date === todayJst() && t(r.post_time) > now();
     body = `
@@ -502,9 +528,10 @@ function renderPick() {
       <label class="field">理由（必須・相手が納得できるように短く）
         <textarea id="reason" data-id="${r.id}" maxlength="200">${esc(reason)}</textarea>
       </label>
+      <button type="button" class="conf ${conf ? "on" : ""}" data-act="conf" data-id="${r.id}" aria-pressed="${conf}">${fx.flamesSvg()}<span class="conf-in"><span class="conf-thumb" aria-hidden="true">👍</span><span>自信あり！</span><span class="conf-st" aria-hidden="true">${conf ? "ON" : "OFF"}</span></span></button>
       <p class="error" id="perr"></p>
       <div class="row">
-        <button class="primary" data-act="submit" data-id="${r.id}">${selected != null ? `${selected}番で提出` : "馬を選んで提出"}</button>
+        <button class="primary" data-act="submit" data-id="${r.id}">${submitLabel(selected, conf)}</button>
         <button data-act="skip" data-id="${r.id}">今回は見送る</button>
       </div>
       ${mineText}`;
@@ -556,7 +583,7 @@ function pickLines(r) {
     let head;
     if (!pk) head = "未提出";
     else if (pk.horse_number == null) head = "今回は見送る";
-    else head = `${pk.horse_number}番 ${esc(horseName(r.id, pk.horse_number))}`;
+    else head = `${pk.horse_number}番 ${esc(horseName(r.id, pk.horse_number))}${pk.confident ? CONF_TAG : ""}`;
     return `<div class="pick"><b>${esc(p.display_name)}：${head}</b>${pk?.reason ? `<span class="muted">${esc(pk.reason)}</span>` : ""}</div>`;
   }).join("");
 }
@@ -794,6 +821,32 @@ function challengesCard(f, pendingRace) {
 }
 
 // ---------- 3. 記録画面 ----------
+// 転がしの記録（購入したレースだけ。挑戦ごと、新しい順）
+function ledgerCard() {
+  const { ledger, challenges, streak } = D().timeline;
+  const row = ({ bet: b, koro }) => {
+    const r = D().races.find((x) => x.id === b.race_id);
+    const name = D().betHorses.find((h) => h.race_id === b.race_id && h.number === b.horse_number)?.horse_name || horseName(b.race_id, b.horse_number) || "";
+    const [cls, to, note] = {
+      hit: ["ok", yen(b.payout), `（${(b.payout / b.actual_amount).toFixed(1)}倍）`],
+      miss: ["ng", yen(b.payout), "（ハズレ）"],
+      refund: ["gray", yen(b.payout), "（返還）"],
+    }[b.outcome] || ["warn", "結果待ち", ""];
+    return `<div class="lg">
+      <div><span class="lg-k ${cls}">${koro ? `${koro}コロ目` : "返還"}</span> <span class="muted">${md(b.post_time)}</span></div>
+      <div>${r ? raceTitle(r) : ""}</div>
+      <div>${b.horse_number}番 ${esc(name)}</div>
+      <div class="lg-y ${cls}"><span>${yen(b.actual_amount)} →</span><b>${to}</b>${note ? `<span>${note}</span>` : ""}</div>
+    </div>`;
+  };
+  const groups = [...challenges].reverse().map((c) => {
+    const list = ledger.filter((x) => x.ch === c.no).reverse();
+    if (!list.length) return "";
+    return `<div class="lg-ch"><span>第${c.no}回挑戦</span><span>${c.no === challenges.length ? `いま ${streak}コロ` : `最長 ${c.maxKoro}コロ`}</span></div>${list.map(row).join("")}`;
+  }).join("");
+  return `<section class="card"><h2>転がしの記録</h2>${groups || `<p class="muted">購入したレースはまだありません。</p>`}</section>`;
+}
+
 function renderRecord() {
   const f = D().fund;
   const goal = D().settings.goal_amount;
@@ -840,7 +893,7 @@ function renderRecord() {
       <div class="muted">現在の資金${D().restarts.length ? ` <span class="badge info">第${chNo}回挑戦</span>` : ""}</div>
       <div class="big">${yen(total)}</div>
       <div class="muted">転がし中 ${yen(f.rolling)} ＋ 端数貯金 ${yen(f.savings)}${pendingRace ? `<br>（${esc(shortName(pendingRace.name))} の結果待ち）` : ""}</div>
-      ${fx.snowRun(streak)}
+      ${fx.snowRun(streak, fx.snowStage(total, D().timeline.challenges.at(-1).initial, goal))}
       <div class="goal-line">${remain > 0 ? `目標 ${yen(goal)} まで <b>あと ${yen(remain)}</b>` : `<b>目標 ${yen(goal)} 達成！</b>`}</div>
       <div class="bar"><div style="width:${pct}%"></div></div>
       ${initBlock}
@@ -860,6 +913,7 @@ function renderRecord() {
     ${personalBests()}
     ${soloWorld()}
     ${challengesCard(f, pendingRace)}
+    ${ledgerCard()}
     <section class="card">
       <h2>これまでのレース</h2>
       ${gradeChips(hist)}
@@ -875,7 +929,7 @@ function gradeChips(hist) {
   const keys = [["all", "すべて"], ["1", "GⅠ"], ["2", "GⅡ"], ["3", "GⅢ"]];
   return `<div class="gchips">${keys.map(([k, label]) => {
     const n = k === "all" ? hist.length : hist.filter((r) => gradeNo(r.grade) === k).length;
-    return `<button class="gchip g-${k}${S.gradeFilter === k ? " on" : ""}" data-act="gradefilter" data-id="${k}">${label} <span class="n">${n}</span></button>`;
+    return `<button class="gchip g-${k}${[k, "all"].includes(S.gradeFilter) ? " on" : ""}" aria-pressed="${[k, "all"].includes(S.gradeFilter)}" data-act="gradefilter" data-id="${k}">${label} <span class="n">${n}</span></button>`;
   }).join("")}</div>`;
 }
 
@@ -1144,22 +1198,35 @@ document.addEventListener("click", async (e) => {
     case "pickrace":
       S.pickRace = id;
       return render();
+    case "conf": {
+      const on = !confOf(id);
+      S.conf[id] = on;
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-pressed", on);
+      b.querySelector(".conf-st").textContent = on ? "ON" : "OFF";
+      b.classList.remove("go");
+      if (on) { void b.offsetWidth; b.classList.add("go"); }   // ONにするたびに動かす
+      const n = S.sel[id] !== undefined ? S.sel[id] : picksOf(id).find((p) => p.user_id === D().uid)?.horse_number;
+      const sub = app.querySelector('[data-act="submit"]');
+      if (sub) sub.textContent = submitLabel(n, on);
+      return;
+    }
     case "submit": {
       const n = S.sel[id] !== undefined ? S.sel[id] : picksOf(id).find((p) => p.user_id === D().uid)?.horse_number;
       const reason = val("reason").trim();
       if (n == null) return showErr("perr", "馬を選んでください");
       if (!reason) return showErr("perr", "理由を入力してください");
       return act(async () => {
-        await q(sb.from("picks").upsert({ race_id: id, user_id: D().uid, horse_number: n, reason }, { onConflict: "race_id,user_id" }));
-        delete S.sel[id]; delete S.draft[id];
+        await savePick({ race_id: id, user_id: D().uid, horse_number: n, reason, confident: confOf(id) });
+        delete S.conf[id]; delete S.sel[id]; delete S.draft[id];
       }, "perr");
     }
     case "skip": {
       if (!confirm("このレースは「今回は見送る」で提出します。よろしいですか？")) return;
       const reason = val("reason").trim();
       return act(async () => {
-        await q(sb.from("picks").upsert({ race_id: id, user_id: D().uid, horse_number: null, reason }, { onConflict: "race_id,user_id" }));
-        delete S.sel[id]; delete S.draft[id];
+        await savePick({ race_id: id, user_id: D().uid, horse_number: null, reason, confident: false });
+        delete S.conf[id]; delete S.sel[id]; delete S.draft[id];
       }, "perr");
     }
     case "buy": {

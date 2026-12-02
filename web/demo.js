@@ -50,9 +50,9 @@ const T = {
   races,
   picks: [
     { race_id: "D1", user_id: BRO, horse_number: 5, reason: "（デモ）相手の指名は締め切りまで見えません" },
-    { race_id: "R1", user_id: ME, horse_number: 1, reason: "前走の内容が良い" },
+    { race_id: "R1", user_id: ME, horse_number: 1, reason: "前走の内容が良い", confident: true },
     { race_id: "R1", user_id: BRO, horse_number: 1, reason: "コース実績あり" },
-    { race_id: "P1", user_id: ME, horse_number: 3, reason: "人気でも複勝なら堅い" },
+    { race_id: "P1", user_id: ME, horse_number: 3, reason: "人気でも複勝なら堅い", confident: true },
     { race_id: "P1", user_id: BRO, horse_number: 3, reason: "同じく" },
     { race_id: "P2", user_id: ME, horse_number: 2, reason: "穴狙い" },
     { race_id: "P2", user_id: BRO, horse_number: 2, reason: "調子が上向き" },

@@ -78,6 +78,7 @@ create table if not exists public.picks (
   submitted_at timestamptz not null default now(),
   primary key (race_id, user_id)
 );
+alter table public.picks add column if not exists confident boolean not null default false;  -- 「自信あり！」
 
 -- 購入の記録（「購入完了」「買わなかった」ボタンで作られる）
 create table if not exists public.bets (
