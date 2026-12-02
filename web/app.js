@@ -23,7 +23,7 @@ if (DEMO) {
   throw new Error("config missing");
 }
 const sb = createClient(cfg.SUPABASE_URL, cfg.SUPABASE_KEY);
-const fx = await import("./fx.js?v=20261203i");
+const fx = await import("./fx.js?v=20261203j");
 
 // ---------- 状態 ----------
 const S = {
@@ -639,10 +639,10 @@ function correctionNotice() {
   return (D().corrections || []).map((c) => {
     const r = D().races.find((x) => x.id === c.race_id);
     const n = betOf(c.race_id)?.horse_number ?? decisionOf(c.race_id)?.horse_number;
-    const line = `${r ? `${md(r.post_time)} ${esc(shortName(r.name))}` : ""} ${n}番の複勝 <b>${yen(c.amount)}</b>`;
+    const line = `${r ? `${md(r.post_time)} ${esc(shortName(r.name))}` : ""} ${n}番${c.amount ? `の複勝 <b>${yen(c.amount)}</b>` : "：<b>買わなかった</b>"}`;
     return c.requested_by === D().uid
-      ? `<div class="alert"><b>相手の確認待ちです</b><br>${line}<small>確認されるまで、資金には入りません</small><p class="error" id="fixerr"></p><button class="small" data-act="fixno" data-id="${c.race_id}">取り下げる</button></div>`
-      : `<div class="alert"><b>購入の事後入力を確認してください</b><br>${esc(nameOf(c.requested_by))}の入力：${line}<p class="error" id="fixerr"></p><button class="small" data-act="fixok" data-id="${c.race_id}">確認した</button> <button class="small" data-act="fixno" data-id="${c.race_id}">違います</button></div>`;
+      ? `<div class="alert"><b>相手の確認待ちです</b><br>${line}<small>確認されるまで、${c.amount ? "資金には入りません" : "記録は確定しません"}</small><p class="error" id="fixerr"></p><button class="small" data-act="fixno" data-id="${c.race_id}">取り下げる</button></div>`
+      : `<div class="alert"><b>${c.amount ? "購入の事後入力" : "「買わなかった」"}を確認してください</b><br>${esc(nameOf(c.requested_by))}の入力：${line}<p class="error" id="fixerr"></p><button class="small" data-act="fixok" data-id="${c.race_id}">確認した</button> <button class="small" data-act="fixno" data-id="${c.race_id}">違います</button></div>`;
   }).join("");
 }
 // 同じ日に2レース以上一致したとき：後のレースを購入できない可能性
@@ -719,7 +719,7 @@ async function fillPreviews() {
         if (day.findIndex((x) => x.id === r.id) > 0 && t(r.post_time) > now()) el.innerHTML += `<br><b>${gapText(day)}、購入できない可能性があります</b>`;
         // 結果が出たあと：事後入力か「買わなかった」
         if (D().corrections && (D().results || []).some((x) => x.race_id === r.id) && !waitingFix(r.id)) {
-          el.innerHTML += `${lateForm(r)}<p class="error" id="berr-${r.id}"></p><button data-act="nobuy" data-id="${r.id}">買わなかった</button>`;
+          el.innerHTML += `${lateForm(r)}<p class="error" id="berr-${r.id}"></p><button data-act="nobuy" data-id="${r.id}" style="width:100%">買わなかった（相手の確認が必要）</button>`;
         }
         continue;
       }
@@ -1370,7 +1370,7 @@ document.addEventListener("click", async (e) => {
       return act(() => q(sb.rpc("confirm_purchase", { r: id, p_actual: amt })), `berr-${id}`);
     }
     case "nobuy":
-      if (!confirm("馬券を買わなかったことを記録します（資金は持ち越し）。よろしいですか？")) return;
+      if (!confirm(`馬券を買わなかったことを${D().corrections && (D().results || []).some((x) => x.race_id === id) ? "入力します。相手が確認すると確定します" : "記録します（資金は持ち越し）"}。よろしいですか？`)) return;
       return act(() => q(sb.rpc("mark_not_purchased", { r: id })), `berr-${id}`);
     case "undo":
       if (!confirm("この記録を取り消します。よろしいですか？")) return;

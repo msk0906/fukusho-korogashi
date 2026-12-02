@@ -21,6 +21,7 @@ const races = [
   race("D3", "テスト記念", "G1", "中山", 11, at(3, 15, 40), at(3, 15, 0), { post_time_confirmed: false, course: "芝2000m" }),
   race("R1", "見本賞", "G3", "東京", 11, N + 0.5 * H, N - 0.5 * H),
   race("R2", "見本カップ", "G2", "中山", 11, N + 0.7 * H, N - 0.5 * H),
+  race("P4", "未記録カップ", "G3", "東京", 11, N - 26 * H, N - 27 * H),
   race("P1", "練習ステークス", "G2", "京都", 11, N - 3 * 86400e3, N - 3 * 86400e3 - 0.7 * H),
   race("P2", "おためし記念", "G3", "東京", 11, N - 10 * 86400e3, N - 10 * 86400e3 - 0.7 * H),
   race("P3", "見習いカップ", "G3", "阪神", 11, N - 5 * 86400e3, N - 5 * 86400e3 - 0.7 * H),
@@ -55,6 +56,8 @@ const T = {
     { race_id: "R1", user_id: BRO, horse_number: 1, reason: "コース実績あり" },
     { race_id: "R2", user_id: ME, horse_number: 5, reason: "馬場が合う" },
     { race_id: "R2", user_id: BRO, horse_number: 5, reason: "枠が良い" },
+    { race_id: "P4", user_id: ME, horse_number: 6, reason: "調子が良い" },
+    { race_id: "P4", user_id: BRO, horse_number: 6, reason: "騎手が得意" },
     { race_id: "P1", user_id: ME, horse_number: 3, reason: "人気でも複勝なら堅い", confident: true },
     { race_id: "P1", user_id: BRO, horse_number: 3, reason: "同じく" },
     { race_id: "P2", user_id: ME, horse_number: 2, reason: "穴狙い" },
@@ -69,13 +72,14 @@ const T = {
   app_settings: { id: 1, initial_amount: 10000, goal_amount: 100000 },
   results: [
     { race_id: "P1", top3: top3(5, 3, 1), place_payouts: { 5: 180, 3: 320, 1: 250 }, scratched: [] },
+    { race_id: "P4", top3: top3(1, 2, 3), place_payouts: { 1: 180, 2: 320, 3: 250 }, scratched: [] },
     { race_id: "P2", top3: top3(1, 7, 4), place_payouts: { 1: 180, 7: 320, 4: 250 }, scratched: [] },
     { race_id: "P3", top3: top3(4, 6, 2), place_payouts: { 4: 180, 6: 320, 2: 250 }, scratched: [] },
   ],
   // おためし記念のハズレのあと、第2回挑戦を始めた例
   restarts: [{ id: 1, started_at: iso(N - 9 * 86400e3), initial_amount: 10000, reason: "bust", ended_amount: 0 }],
   bet_corrections: [], user_settings: [],
-  horses: [...horses("D1", true), ...horses("D2", true), ...horses("D3", false), ...horses("R1", true), ...horses("R2", true)],
+  horses: [...horses("P4", true), ...horses("D1", true), ...horses("D2", true), ...horses("D3", false), ...horses("R1", true), ...horses("R2", true)],
 };
 const RPC = {
   submission_status: () => races.flatMap((r) => T.players.map((p) => ({
@@ -83,6 +87,7 @@ const RPC = {
     confident: T.picks.some((k) => k.race_id === r.id && k.user_id === p.user_id && k.confident && k.horse_number != null),
   }))),
   all_decisions: () => [
+    { race_id: "P4", revealed: true, decision: "match", horse_number: 6, note: "" },
     { race_id: "R2", revealed: true, decision: "match", horse_number: 5, note: "" },
     { race_id: "R1", revealed: true, decision: "match", horse_number: 1, note: "" },
     { race_id: "P1", revealed: true, decision: "match", horse_number: 3, note: "" },
@@ -108,7 +113,8 @@ const RPC = {
   },
   request_late_bet: (a) => { T.bet_corrections.push({ race_id: a.r, amount: a.p_amount, requested_by: ME }); return "ok"; },
   resolve_late_bet: (a) => { T.bet_corrections = T.bet_corrections.filter((c) => c.race_id !== a.r); return "ok"; },
-  purchase_preview: (a) => a?.r === "R2" ? [{ ok: false, horse_number: 5, message: "先に「見本賞」の購入を記録してください" }] : [{ ok: true, horse_number: 1, planned: 18000, fraction: 0 }],
+  mark_not_purchased: (a) => { T.bet_corrections.push({ race_id: a.r, amount: 0, requested_by: ME }); return "ok"; },
+  purchase_preview: (a) => a?.r === "P4" ? [{ ok: false, horse_number: 6, message: "結果が出ているため、購入した場合は事後入力してください（相手の確認が必要です）" }] : a?.r === "R2" ? [{ ok: false, horse_number: 5, message: "先に「見本賞」の購入を記録してください" }] : [{ ok: true, horse_number: 1, planned: 18000, fraction: 0 }],
 };
 const DEMO_MSG = "検証用の画面なので、この操作は保存されません";
 

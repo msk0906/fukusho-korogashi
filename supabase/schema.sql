@@ -99,7 +99,7 @@ alter table public.bets add column if not exists confirmed_by uuid references pu
 -- 購入の事後入力の申請（相手が確認するまでの間だけ残る。確認されるまで資金には入らない）
 create table if not exists public.bet_corrections (
   race_id      text primary key references public.races(id) on delete cascade,
-  amount       int  not null,
+  amount       int  not null,               -- 0 = 「買わなかった」
   requested_by uuid not null references public.players(user_id),
   requested_at timestamptz not null default now()
 );
@@ -441,6 +441,12 @@ begin
   if d.decision <> 'match' then raise exception '%', d.note; end if;
   if exists (select 1 from bets b where b.race_id = r) then raise exception 'すでに記録済みです'; end if;
   if exists (select 1 from bet_corrections k where k.race_id = r) then raise exception '事後入力の確認待ちです'; end if;
+  -- 結果が出たあとは、相手が確認するまで確定しない
+  if exists (select 1 from results x where x.race_id = r) then
+    if exists (select 1 from bet_corrections) then raise exception 'ほかの事後入力が確認待ちです'; end if;
+    insert into bet_corrections (race_id, amount, requested_by) values (r, 0, auth.uid());
+    return '「買わなかった」を入力しました（相手の確認待ち）';
+  end if;
   insert into bets (race_id, horse_number, status, recorded_by)
   values (r, d.horse_number, 'not_purchased', auth.uid());
   return '購入しなかったことを記録しました（資金は持ち越し）';
@@ -542,6 +548,15 @@ begin
     return '事後入力を取り消しました';
   end if;
   if k.requested_by = auth.uid() then raise exception '確認できるのは相手だけです'; end if;
+  if k.amount = 0 then   -- 買わなかった
+    select * into c from race_decision(r);
+    if c.decision <> 'match' then raise exception '%', c.note; end if;
+    if exists (select 1 from bets b where b.race_id = r) then raise exception 'すでに記録済みです'; end if;
+    insert into bets (race_id, horse_number, status, recorded_by, entered_after, confirmed_by)
+    values (r, c.horse_number, 'not_purchased', k.requested_by, true, auth.uid());
+    delete from bet_corrections x where x.race_id = r;
+    return '「買わなかった」を確認しました';
+  end if;
   select * into c from late_bet_check(r, k.amount);
   insert into bets (race_id, horse_number, status, stake_before, planned_amount, actual_amount, fraction,
                     recorded_by, recorded_at, entered_after, confirmed_by)
