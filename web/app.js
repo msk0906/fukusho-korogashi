@@ -23,7 +23,7 @@ if (DEMO) {
   throw new Error("config missing");
 }
 const sb = createClient(cfg.SUPABASE_URL, cfg.SUPABASE_KEY);
-const fx = await import("./fx.js?v=20261203g");
+const fx = await import("./fx.js?v=20261203h");
 
 // ---------- 状態 ----------
 const S = {
@@ -474,8 +474,10 @@ function renderPick() {
   const badges = ROLES.map((role) => {
     const p = player(role);
     if (!p) return "";
-    const done = st.find((s) => s.role === role)?.submitted;
-    return `<span class="badge ${done ? "ok" : ""}">${esc(p.display_name)} ${done ? "提出済み" : "まだ"}</span>`;
+    const s = st.find((x) => x.role === role);
+    const done = s?.submitted;
+    const hot = done && (p.user_id === D().uid ? mine?.confident : s.confident);
+    return `<span class="badge ${hot ? "hot" : done ? "ok" : ""}">${esc(p.display_name)} ${done ? "提出済み" : "まだ"}${hot ? ` <span role="img" aria-label="自信あり">👍</span>` : ""}</span>`;
   }).join("");
 
   // 相手が提出済みで自分がまだのとき（相手の馬番は出さない）

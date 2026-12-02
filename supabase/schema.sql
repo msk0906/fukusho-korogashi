@@ -176,12 +176,15 @@ drop trigger if exists picks_check on public.picks;
 create trigger picks_check before insert or update on public.picks
   for each row execute function public.check_pick();
 
--- 提出状況（提出済みかどうかだけ。馬番は返さない）
-create or replace function public.submission_status()
-returns table (race_id text, role text, submitted boolean)
+-- 提出状況（提出済みか・「自信あり！」かだけ。馬番は返さない）
+drop function if exists public.submission_status();
+create function public.submission_status()
+returns table (race_id text, role text, submitted boolean, confident boolean)
 language sql stable security definer set search_path = public as $$
   select r.id, p.role,
-         exists (select 1 from picks k where k.race_id = r.id and k.user_id = p.user_id)
+         exists (select 1 from picks k where k.race_id = r.id and k.user_id = p.user_id),
+         exists (select 1 from picks k where k.race_id = r.id and k.user_id = p.user_id
+                 and k.confident and k.horse_number is not null)
   from races r cross join players p
   where is_player()
     and r.race_date >= (now() at time zone 'Asia/Tokyo')::date - 7

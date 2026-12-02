@@ -49,7 +49,7 @@ const T = {
   ],
   races,
   picks: [
-    { race_id: "D1", user_id: BRO, horse_number: 5, reason: "（デモ）相手の指名は締め切りまで見えません" },
+    { race_id: "D1", user_id: BRO, horse_number: 5, reason: "（デモ）相手の指名は締め切りまで見えません", confident: true },
     { race_id: "R1", user_id: ME, horse_number: 1, reason: "前走の内容が良い", confident: true },
     { race_id: "R1", user_id: BRO, horse_number: 1, reason: "コース実績あり" },
     { race_id: "P1", user_id: ME, horse_number: 3, reason: "人気でも複勝なら堅い", confident: true },
@@ -76,6 +76,7 @@ const T = {
 const RPC = {
   submission_status: () => races.flatMap((r) => T.players.map((p) => ({
     race_id: r.id, role: p.role, submitted: T.picks.some((k) => k.race_id === r.id && k.user_id === p.user_id),
+    confident: T.picks.some((k) => k.race_id === r.id && k.user_id === p.user_id && k.confident && k.horse_number != null),
   }))),
   all_decisions: () => [
     { race_id: "R1", revealed: true, decision: "match", horse_number: 1, note: "" },
