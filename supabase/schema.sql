@@ -93,6 +93,25 @@ create table if not exists public.bets (
   recorded_at    timestamptz not null default now()
 );
 
+alter table public.bets add column if not exists entered_after boolean not null default false;  -- 事後入力
+alter table public.bets add column if not exists confirmed_by uuid references public.players(user_id);  -- 事後入力を確認した人
+
+-- 購入の事後入力の申請（相手が確認するまでの間だけ残る。確認されるまで資金には入らない）
+create table if not exists public.bet_corrections (
+  race_id      text primary key references public.races(id) on delete cascade,
+  amount       int  not null,
+  requested_by uuid not null references public.players(user_id),
+  requested_at timestamptz not null default now()
+);
+
+-- 設定（利用者ごと）
+create table if not exists public.user_settings (
+  user_id   uuid primary key references public.players(user_id) on delete cascade,
+  effects   boolean not null default true,    -- 全画面の演出
+  season    boolean not null default true,    -- 季節の飾り
+  start_tab text not null default 'auto' check (start_tab in ('auto', 'pick', 'reveal', 'record'))
+);
+
 -- レース結果（自動取得。失敗したときは手入力）
 create table if not exists public.results (
   race_id        text primary key references public.races(id) on delete cascade,
@@ -214,7 +233,8 @@ begin
   end if;
   select count(*) into fs from horses h
    where h.race_id = r and h.number is not null and not h.scratched;
-  if fs between 1 and 7 then
+  -- 購入したあとの取消で7頭以下になっても、購入済みのレースは対象のまま
+  if fs between 1 and 7 and not exists (select 1 from bets b where b.race_id = r) then
     decision := 'excluded'; note := format('出走%s頭（7頭以下）のため対象外', fs);
     return next; return;
   end if;
@@ -282,7 +302,8 @@ select
     when x.place_payouts ? b.horse_number::text then
       (x.place_payouts ->> b.horse_number::text)::int * b.actual_amount / 100
     else 0
-  end as payout
+  end as payout,
+  b.entered_after
 from bets b
 join races r on r.id = b.race_id
 left join results x on x.race_id = b.race_id;
@@ -312,7 +333,7 @@ begin
   select x.started_at, x.initial_amount into restart_at, restart_amt from restarts x order by x.started_at desc limit 1;
   if restart_at is not null then rolling := restart_amt; end if;
   savings := 0; purchases := 0; hits := 0; refunds := 0; misses := 0; pending_race := null;
-  for s in select * from bet_settlements bs where bs.status = 'purchased' order by bs.post_time loop
+  for s in select * from bet_settlements bs where bs.status = 'purchased' order by bs.post_time, bs.race_id loop
     purchases := purchases + 1;
     savings := savings + coalesce(s.fraction, 0);
     if restart_at is not null and s.post_time <= restart_at then   -- 前の挑戦のレース：回数だけ数える
@@ -359,17 +380,20 @@ begin
   end if;
   if exists (select 1 from bet_settlements bs
               where bs.status = 'purchased' and bs.outcome = 'pending'
-                and bs.post_time < rc.post_time) then
+                and (bs.post_time, bs.race_id) < (rc.post_time, rc.id)) then
     message := '前のレースの結果が出てから金額が決まります'; return next; return;
   end if;
   select x.name into earlier from races x
-   where x.post_time < rc.post_time
+   where (x.post_time, x.id) < (rc.post_time, rc.id)
      and x.post_time > rc.post_time - interval '30 days'
      and not exists (select 1 from bets b where b.race_id = x.id)
      and (select dd.decision from race_decision(x.id) dd) = 'match'
-   order by x.post_time limit 1;
+   order by x.post_time, x.id limit 1;
   if earlier is not null then
     message := format('先に「%s」の購入を記録してください', earlier); return next; return;
+  end if;
+  if exists (select 1 from bet_corrections) then
+    message := '事後入力の確認待ちのため、まだ購入を記録できません'; return next; return;
   end if;
   select * into f from fund_state();
   rolling  := f.rolling;
@@ -377,6 +401,9 @@ begin
   fraction := f.rolling - planned;
   if planned < 100 then
     message := '資金が100円未満のため購入できません'; return next; return;
+  end if;
+  if exists (select 1 from results x where x.race_id = r) then
+    message := '結果が出ているため、購入した場合は事後入力してください（相手の確認が必要です）'; return next; return;
   end if;
   ok := true;
   message := format('%s番の複勝に%s円', horse_number, planned);
@@ -413,6 +440,7 @@ begin
   select * into d from race_decision(r);
   if d.decision <> 'match' then raise exception '%', d.note; end if;
   if exists (select 1 from bets b where b.race_id = r) then raise exception 'すでに記録済みです'; end if;
+  if exists (select 1 from bet_corrections k where k.race_id = r) then raise exception '事後入力の確認待ちです'; end if;
   insert into bets (race_id, horse_number, status, recorded_by)
   values (r, d.horse_number, 'not_purchased', auth.uid());
   return '購入しなかったことを記録しました（資金は持ち越し）';
@@ -431,11 +459,101 @@ begin
   end if;
   select post_time into pt from races where id = r;
   if exists (select 1 from bets b join races x on x.id = b.race_id
-              where x.post_time > pt and b.status = 'purchased') then
+              where (x.post_time, x.id) > (pt, r) and b.status = 'purchased') then
     raise exception 'あとのレースの購入記録があるため取り消せません';
   end if;
   delete from bets where race_id = r;
   return '記録を取り消しました';
+end $$;
+
+-- 購入の事後入力（結果が出たあと。相手が確認すると確定する）
+--   入力できるかを調べ、そのレースの時点の資金を返す
+create or replace function public.late_bet_check(r text, p_amount int)
+returns table (horse int, stake int)
+language plpgsql stable security definer set search_path = public as $$
+declare
+  rc races%rowtype;
+  b  bets%rowtype;
+  d  record;
+begin
+  if not is_player() then raise exception '利用者として登録されていません'; end if;
+  select * into rc from races where races.id = r;
+  if not found then raise exception 'レースが見つかりません'; end if;
+  if not exists (select 1 from results x where x.race_id = r) then
+    raise exception '結果が出る前は「購入完了」から記録してください';
+  end if;
+  if exists (select 1 from restarts x where x.started_at >= rc.post_time) then
+    raise exception '前の挑戦のレースは入力できません';
+  end if;
+  select * into d from race_decision(r);
+  select * into b from bets where bets.race_id = r;
+  if d.decision = 'match' then horse := d.horse_number;
+  elsif b.race_id is not null then horse := b.horse_number;
+  else raise exception '%', d.note;
+  end if;
+  if exists (select 1 from bets k join races x on x.id = k.race_id
+              where k.status = 'purchased' and (x.post_time, x.id) > (rc.post_time, rc.id)) then
+    raise exception 'あとのレースの購入記録があるため入力できません';
+  end if;
+  if exists (select 1 from bet_settlements bs
+              where bs.status = 'purchased' and bs.outcome = 'pending'
+                and (bs.post_time, bs.race_id) < (rc.post_time, rc.id)) then
+    raise exception '前のレースの結果が出てから入力してください';
+  end if;
+  if exists (select 1 from races x
+              where (x.post_time, x.id) < (rc.post_time, rc.id)
+                and x.post_time > rc.post_time - interval '30 days'
+                and not exists (select 1 from bets k where k.race_id = x.id)
+                and (select dd.decision from race_decision(x.id) dd) = 'match') then
+    raise exception '先に、前のレースの購入を記録してください';
+  end if;
+  if b.status = 'purchased' then stake := b.stake_before;
+  else select f.rolling into stake from fund_state() f;
+  end if;
+  if p_amount is null or p_amount < 100 or p_amount % 100 <> 0 or p_amount > (stake / 100) * 100 then
+    raise exception '購入額は100円単位で、%円以下にしてください', (stake / 100) * 100;
+  end if;
+  return next;
+end $$;
+
+create or replace function public.request_late_bet(r text, p_amount int)
+returns text
+language plpgsql security definer set search_path = public as $$
+begin
+  perform * from late_bet_check(r, p_amount);
+  if exists (select 1 from bet_corrections) then raise exception 'ほかの事後入力が確認待ちです'; end if;
+  insert into bet_corrections (race_id, amount, requested_by) values (r, p_amount, auth.uid());
+  return '事後入力しました（相手の確認待ち）';
+end $$;
+
+-- 確認（相手だけ）／違います（相手）・取り下げ（入力した人）
+create or replace function public.resolve_late_bet(r text, p_ok boolean)
+returns text
+language plpgsql security definer set search_path = public as $$
+declare
+  k bet_corrections%rowtype;
+  c record;
+begin
+  if not is_player() then raise exception '利用者として登録されていません'; end if;
+  select * into k from bet_corrections x where x.race_id = r for update;
+  if not found then raise exception '確認待ちの事後入力がありません'; end if;
+  if p_ok is not true then
+    delete from bet_corrections x where x.race_id = r;
+    return '事後入力を取り消しました';
+  end if;
+  if k.requested_by = auth.uid() then raise exception '確認できるのは相手だけです'; end if;
+  select * into c from late_bet_check(r, k.amount);
+  insert into bets (race_id, horse_number, status, stake_before, planned_amount, actual_amount, fraction,
+                    recorded_by, recorded_at, entered_after, confirmed_by)
+  values (r, c.horse, 'purchased', c.stake, (c.stake / 100) * 100, k.amount, c.stake % 100,
+          k.requested_by, now(), true, auth.uid())
+  on conflict (race_id) do update set
+    horse_number = excluded.horse_number, status = excluded.status, stake_before = excluded.stake_before,
+    planned_amount = excluded.planned_amount, actual_amount = excluded.actual_amount, fraction = excluded.fraction,
+    recorded_by = excluded.recorded_by, recorded_at = excluded.recorded_at,
+    entered_after = true, confirmed_by = excluded.confirmed_by;
+  delete from bet_corrections x where x.race_id = r;
+  return '事後入力を確認しました';
 end $$;
 
 -- 表示名の変更（自分の分だけ。1〜10文字。相手と同じ名前は不可）
@@ -499,6 +617,9 @@ begin
   if exists (select 1 from bet_settlements bs where bs.status = 'purchased' and bs.outcome = 'pending') then
     raise exception '結果待ちのレースがあるため、まだやり直せません';
   end if;
+  if exists (select 1 from bet_corrections) then
+    raise exception '事後入力の確認待ちのため、まだやり直せません';
+  end if;
   if exists (select 1 from races x
               where x.post_time > now() - interval '30 days' and x.post_time <= now() + interval '7 days'
                 and not exists (select 1 from bets b where b.race_id = x.id)
@@ -538,6 +659,16 @@ create policy races_read on public.races for select to authenticated using (is_p
 drop policy if exists horses_read on public.horses;
 create policy horses_read on public.horses for select to authenticated using (is_player());
 
+alter table public.bet_corrections enable row level security;
+drop policy if exists corrections_read on public.bet_corrections;
+create policy corrections_read on public.bet_corrections for select to authenticated using (is_player());
+
+-- 設定は自分の分だけ
+alter table public.user_settings enable row level security;
+drop policy if exists user_settings_own on public.user_settings;
+create policy user_settings_own on public.user_settings for all to authenticated
+  using (is_player() and user_id = auth.uid()) with check (is_player() and user_id = auth.uid());
+
 -- 指名：自分の分はいつでも見える。相手の分は公開後だけ見える。
 drop policy if exists picks_read on public.picks;
 create policy picks_read on public.picks for select to authenticated
@@ -575,6 +706,9 @@ revoke all on all tables in schema public from anon;
 grant select on public.app_settings, public.players, public.races, public.horses,
                 public.picks, public.bets, public.results, public.bet_settlements, public.restarts to authenticated;
 grant insert, update on public.picks, public.results to authenticated;
+revoke all on public.bet_corrections, public.user_settings from authenticated;
+grant select on public.bet_corrections to authenticated;
+grant select, insert, update on public.user_settings to authenticated;
 grant all on all tables in schema public to service_role;
 
 revoke execute on all functions in schema public from anon, public;
@@ -584,5 +718,7 @@ grant execute on function
   public.purchase_preview(text), public.confirm_purchase(text, int),
   public.mark_not_purchased(text), public.undo_bet(text),
   public.set_display_name(text), public.set_initial_amount(int),
-  public.set_goal_amount(int), public.start_challenge(int)
+  public.set_goal_amount(int), public.start_challenge(int),
+  public.request_late_bet(text, int), public.resolve_late_bet(text, boolean)
   to authenticated;
+notify pgrst, 'reload schema';

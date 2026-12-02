@@ -23,7 +23,7 @@ if (DEMO) {
   throw new Error("config missing");
 }
 const sb = createClient(cfg.SUPABASE_URL, cfg.SUPABASE_KEY);
-const fx = await import("./fx.js?v=20261203h");
+const fx = await import("./fx.js?v=20261203i");
 
 // ---------- 状態 ----------
 const S = {
@@ -32,6 +32,7 @@ const S = {
   pickRace: null,
   draft: {},     // 入力途中の理由（自動更新で消えないように保存）
   sel: {},       // 選択途中の馬番
+  fxShown: new Set(), // この画面を開いてから流した演出
   conf: {},      // 選択途中の「自信あり！」
   oddsMsg: {},   // 「オッズ更新」ボタンの結果メッセージ
   naming: false, // 表示名の入力画面を出しているか
@@ -52,11 +53,14 @@ const hm = (iso) => new Date(iso).toLocaleTimeString("ja-JP", { ...tz, hour: "2-
 const WD = "日月火水木金土";
 const ymdOf = (d) => { const [y, m, dd] = d.split("-"); return `${y}/${m}/${dd}`; };            // "2026-12-05" → "2026/12/05"
 const wdOf = (d) => WD[new Date(`${d}T12:00:00Z`).getUTCDay()];
+const odds1 = (v) => (v == null ? "-" : Number(v).toFixed(1));   // オッズは必ず小数1桁（4 → 4.0）
 const md = (iso) => { const d = new Date(iso).toLocaleDateString("sv-SE", tz); return `${ymdOf(d)}(${wdOf(d)})`; };
 const mdhm = (iso) => `${md(iso)} ${hm(iso)}`;
 const now = () => Date.now();
 const t = (iso) => new Date(iso).getTime();
-const byPost = (a, b) => t(a.post_time) - t(b.post_time);
+// 発走順（同時刻のときはレース番号の順。データベースの並びと同じ）
+const raceId = (x) => x.race_id ?? x.id;
+const byPost = (a, b) => t(a.post_time) - t(b.post_time) || (raceId(a) < raceId(b) ? -1 : raceId(a) > raceId(b) ? 1 : 0);
 const todayJst = () => new Date().toLocaleDateString("sv-SE", tz);   // 例 2026-12-05
 // 日にちタブの表示（例 12/5(土)。土曜は青、日曜は赤）
 function dayLabel(d) {
@@ -187,7 +191,7 @@ const raceTitle = (r) => `${esc(shortName(r.name))} ${gradeBadge(r.grade)}`;
 
 async function loadAll() {
   const user = (await sb.auth.getUser()).data.user;
-  const [players, races, picks, status, decisions, bets, fundRows, settings, results, restarts] = await Promise.all([
+  const [players, races, picks, status, decisions, bets, fundRows, settings, results, restarts, corrections, mySettings] = await Promise.all([
     q(sb.from("players").select("*")),
     q(sb.from("races").select("*").order("post_time", { ascending: false }).limit(500)),
     q(sb.from("picks").select("*")),
@@ -199,6 +203,9 @@ async function loadAll() {
     q(sb.from("results").select("race_id,top3,place_payouts,scratched")),
     // 再挑戦の記録（SQLを実行する前でも動くように、読めなければ空にする）
     sb.from("restarts").select("*").then((r) => (r.error ? [] : r.data || []), () => []),
+    // 事後入力の確認待ち・利用者ごとの設定（SQLを実行する前は使えないので null）
+    sb.from("bet_corrections").select("*").then((r) => (r.error ? null : r.data || []), () => null),
+    sb.from("user_settings").select("*").eq("user_id", user.id).then((r) => (r.error ? null : r.data || []), () => null),
   ]);
   const recentIds = races.filter((r) => t(r.post_time) > now() - 4 * 86400e3).map((r) => r.id);
   const horses = recentIds.length ? await q(sb.from("horses").select("*").in("race_id", recentIds)) : [];
@@ -207,7 +214,9 @@ async function loadAll() {
   const chunks = Array.from({ length: Math.ceil(betIds.length / 40) }, (_, i) => betIds.slice(i * 40, i * 40 + 40));
   const betHorses = (await Promise.all(chunks.map((ids) => q(sb.from("horses").select("race_id,number,horse_name").in("race_id", ids))))).flat();
   S.loadedAt = Date.now();
-  S.data = { betHorses, uid: user.id, players, races, picks, status, decisions, bets, fund: fundRows[0], settings, horses, results,
+  S.data = { betHorses, corrections, settingsReady: mySettings !== null,
+             my: { effects: true, season: true, start_tab: "auto", ...(mySettings?.[0] ?? {}) },
+              uid: user.id, players, races, picks, status, decisions, bets, fund: fundRows[0], settings, horses, results,
              restarts: [...restarts].sort((a, b) => t(a.started_at) - t(b.started_at)) };
   S.data.timeline = fundTimeline();
   S.data.streak = { current: S.data.timeline.streak, at: S.data.timeline.koroAt };
@@ -218,7 +227,7 @@ async function loadAll() {
 function fundTimeline() {
   const rs = D().restarts;
   const bets = D().bets.filter((b) => b.status === "purchased" && b.outcome !== "pending")
-    .sort((a, b) => t(a.post_time) - t(b.post_time));
+    .sort(byPost);
   let rolling = D().settings.initial_amount, savings = 0, streak = 0, ci = 0;
   const points = [{ label: "開始", total: rolling, kind: "start" }];
   const koroAt = {};
@@ -256,7 +265,7 @@ function fundTimeline() {
     points.push({ label: race ? `${md(race.post_time)} ${shortName(race.name)}` : "", total, kind: b.outcome });
   }
   while (ci < rs.length) startNext();
-  D().bets.filter((b) => b.status === "purchased" && b.outcome === "pending").sort((a, b) => t(a.post_time) - t(b.post_time))
+  D().bets.filter((b) => b.status === "purchased" && b.outcome === "pending").sort(byPost)
     .forEach((b) => ledger.push({ bet: b, ch: challenges.length, koro: streak + 1 }));
   return { ledger, points, challenges, streak, koroAt, best, bestKoro, bestOdds };
 }
@@ -270,7 +279,7 @@ function top3Block(raceId) {
       <span class="pl p${h.place}">${h.place}着</span>
       <span class="no ${h.waku ? `w${h.waku}` : ""}">${h.number}</span>
       <span><span class="hn">${esc(h.horse_name)}</span><small>${esc([horseSub({ ...h, sex_age: h.sex_age ?? horsesOf(raceId).find((x) => x.number === h.number)?.sex_age }), h.popularity ? `${h.popularity}番人気` : ""].filter(Boolean).join(" ・ "))}</small></span>
-      <span class="od">単 ${h.win_odds ?? "-"}<small>複 ${h.place_payout != null ? (h.place_payout / 100).toFixed(1) : "-"}</small></span>
+      <span class="od">単 ${odds1(h.win_odds)}<small>複 ${h.place_payout != null ? (h.place_payout / 100).toFixed(1) : "-"}</small></span>
     </div>`).join("");
   return `<div class="top3"><div class="muted">レース結果（3着以内）</div>${rows}</div>`;
 }
@@ -288,11 +297,46 @@ async function start() {
   }
   const me = D().players.find((p) => p.user_id === D().uid);
   if (!me) return showNotPlayer();
-  who.innerHTML = `<button class="name" data-act="rename" title="表示名を変更">${esc(me.display_name)}</button>`;
+  who.innerHTML = `<button class="name" data-act="rename" title="設定">${esc(me.display_name)}</button>`;
   if (me.name_set === false) return showNameSetup(false);   // 初回ログイン：表示名を決める
   tabs.hidden = false;
-  if (!S.tab) S.tab = defaultTab();
+  if (!S.tab) S.tab = ["pick", "reveal", "record"].includes(D().my.start_tab) ? D().my.start_tab : defaultTab();
+  S.fxShown.clear();
   render();
+}
+
+// 設定画面（右上の名前を押すと開く。利用者ごとに保存）
+function showSettings(msg = "") {
+  S.naming = true;
+  tabs.hidden = true;
+  const me = D().players.find((p) => p.user_id === D().uid), my = D().my, off = D().settingsReady ? "" : "disabled";
+  const sw = (key, label, sub) => `<div class="set"><div>${label}<small>${sub}</small></div><button class="sw" role="switch" aria-checked="${my[key]}" aria-label="${label}" data-act="setsw" data-id="${key}" ${off}></button></div>`;
+  app.innerHTML = `
+    <section class="card">
+      <h2>設定</h2>
+      <div class="set"><div>表示名<small>${esc(me?.display_name)}</small></div><button data-act="editname">変更</button></div>
+      ${sw("effects", "全画面の演出", "意見一致・的中・ハズレなど")}
+      ${sw("season", "季節の飾り", "ヘッダーの雪など")}
+      <div class="set"><div>最初に開く画面</div><select id="starttab" data-act="starttab" aria-label="最初に開く画面" ${off}>${[["auto", "おまかせ"], ["pick", "指名"], ["reveal", "発表"], ["record", "記録"]].map(([k, l]) => `<option value="${k}" ${my.start_tab === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+      <div class="set"><div>この端末からログアウト</div><button class="danger" data-act="logout">ログアウト</button></div>
+      <p class="error" id="serr">${esc(msg)}</p>
+      <button data-act="closeset" style="width:100%">閉じる</button>
+      <p class="muted">${off ? "表示名以外の設定は、データベースの更新のあとで使えます。" : "あなただけの設定です。スマホを替えても引き継がれます"}</p>
+    </section>`;
+}
+async function saveSetting(key, value) {
+  if (S.busy) return;
+  S.busy = true;
+  let msg = "";
+  try {
+    const { effects, season, start_tab } = { ...D().my, [key]: value };
+    await q(sb.from("user_settings").upsert({ user_id: D().uid, effects, season, start_tab }, { onConflict: "user_id" }));
+    D().my[key] = value;
+  } catch (e) {
+    msg = friendly(e);
+  }
+  S.busy = false;
+  if (S.naming) showSettings(msg);
 }
 
 // 表示名を決める画面（初回ログイン時、または右上の名前をタップしたとき）
@@ -312,7 +356,6 @@ function showNameSetup(canCancel) {
         <button class="primary" data-act="savename">決定</button>
         ${canCancel ? `<button data-act="cancelname">やめる</button>` : ""}
       </div>
-      ${canCancel ? `<div class="logout-line"><span class="muted">この端末からログアウト</span><button class="small danger" data-act="logout">ログアウト</button></div>` : ""}
     </section>`;
 }
 
@@ -339,6 +382,7 @@ function showNotPlayer() {
 
 function defaultTab() {
   const open = openRaces();
+  if ((D().corrections || []).some((c) => c.requested_by !== D().uid)) return "reveal";
   if (open.some((r) => decisionOf(r.id)?.decision !== "excluded" && !picksOf(r.id).some((p) => p.user_id === D().uid))) return "pick";
   if (revealRaces().some(needsAction)) return "reveal";
   if (open.length) return "pick";
@@ -356,7 +400,9 @@ function render() {
   chBadge.textContent = chNo === 1 ? "初挑戦中！" : `${chNo}回目の挑戦中！`;
   chBadge.hidden = false;
   // 季節の着せ替え（最初の1回だけ）と、G1の日の金色ヘッダー
-  if (!topBar.querySelector(".fx-season")) topBar.insertAdjacentHTML("afterbegin", fx.seasonLayer(Number(todayJst().slice(5, 7))));
+  const season = topBar.querySelector(".fx-season");
+  if (!D().my.season) season?.remove();
+  else if (!season) topBar.insertAdjacentHTML("afterbegin", fx.seasonLayer(Number(todayJst().slice(5, 7))));
   const g1 = D().races.filter((r) => r.race_date === todayJst() && gradeNo(r.grade) === "1").sort(byPost);
   topBar.classList.toggle("g1day", g1.length > 0);
   g1Badge.hidden = !g1.length;
@@ -368,18 +414,22 @@ function render() {
   maybeFx();
 }
 
-// ---------- 演出（一度だけ）：目標達成 → 発表の意見一致／割れた の順に、1つずつ ----------
+// ---------- 演出：発表・記録を開くたびに、1つずつ流す ----------
+//  発表 … 発表中のレースの意見一致／割れた　　記録 … 最新のレース結果（7日以内）・目標達成
+//  まだ見ていないレース結果は、どの画面でも一度だけ流す。S.fxShown は今回開いてから流したもの
 function maybeFx() {
-  if (fx.fxOpen() || S.naming || !help.hidden) return;
+  if (fx.fxOpen() || S.naming || !help.hidden || !D().my.effects) return;
   const f = D().fund, goal = D().settings.goal_amount, total = f.rolling + f.savings;
   const chs = D().timeline.challenges, ch = chs[chs.length - 1];
-  // レース結果（的中・ハズレ・返還）：直近3日のレースだけ、古い順に
-  const done = D().bets.filter((b) => b.status === "purchased" && ["hit", "miss", "refund"].includes(b.outcome)
-      && t(b.post_time) > now() - 3 * 86400e3 && !fx.seen(`res:${b.race_id}`))
-    .sort((a, b) => t(a.post_time) - t(b.post_time));
+  const settled = D().bets.filter((b) => b.status === "purchased" && ["hit", "miss", "refund"].includes(b.outcome)).sort(byPost);
+  const latest = S.tab === "record" ? settled[settled.length - 1] : null;
+  const done = settled.filter((b) => !S.fxShown.has(`res:${b.race_id}`)
+    && ((t(b.post_time) > now() - 3 * 86400e3 && !fx.seen(`res:${b.race_id}`))
+      || (b === latest && t(b.post_time) > now() - 7 * 86400e3)));
   if (done.length) {
     const b = done[0], r = D().races.find((x) => x.id === b.race_id);
     fx.markSeen(`res:${b.race_id}`);
+    S.fxShown.add(`res:${b.race_id}`);
     const info = { title: esc(shortName(r?.name ?? "")), number: b.horse_number, horse: esc(horseName(b.race_id, b.horse_number)) };
     if (b.outcome === "miss") return fx.playMiss(info, maybeFx);
     if (b.outcome === "refund") return fx.playRefund({ ...info, amount: b.payout ?? b.actual_amount }, maybeFx);
@@ -391,8 +441,9 @@ function maybeFx() {
                         koro: D().streak.at[b.race_id] || 0 }, maybeFx);
   }
   const goalKey = `goal:${chs.length}:${goal}`;
-  if (f.purchases > 0 && total >= goal && !fx.seen(goalKey)) {
+  if (f.purchases > 0 && total >= goal && !S.fxShown.has(goalKey) && (S.tab === "record" || !fx.seen(goalKey))) {
     fx.markSeen(goalKey);
+    S.fxShown.add(goalKey);
     const first = D().bets.filter((b) => b.status === "purchased" && (!ch.start || t(b.post_time) > t(ch.start)))
       .sort((a, b) => t(a.post_time) - t(b.post_time))[0];
     const from = ch.start ? t(ch.start) : first ? t(first.post_time) : now();
@@ -402,16 +453,15 @@ function maybeFx() {
   if (S.tab !== "reveal") return;
   for (const r of revealRaces()) {
     const key = `rv:${r.id}`;
-    if (fx.seen(key)) continue;
+    if (S.fxShown.has(key)) continue;
+    S.fxShown.add(key);
     const d = decisionOf(r.id);
     const title = esc(shortName(r.name));
     if (d.decision === "match") {
-      fx.markSeen(key);
       return fx.playMatch({ title, number: d.horse_number, horse: esc(horseName(r.id, d.horse_number) || "") }, maybeFx);
     }
     // 二人とも馬を選んで、別々だったときだけ
     const nums = picksOf(r.id).map((p) => p.horse_number);
-    fx.markSeen(key);
     if (nums.length === 2 && nums.every((n) => n != null) && nums[0] !== nums[1]) return fx.playSplit({ title }, maybeFx);
   }
 }
@@ -504,12 +554,12 @@ function renderPick() {
       const on = selected === h.number;
       const waku = h.waku ?? wakuOf(h.number, numbered.length);
       const sub = [horseSub(h), h.scratched ? "取消・除外" : ""].filter(Boolean).join(" ・ ");
-      const place = h.place_odds_min != null ? `複 ${h.place_odds_min}-${h.place_odds_max}` : "";
+      const place = h.place_odds_min != null ? `複 ${odds1(h.place_odds_min)}-${odds1(h.place_odds_max)}` : "";
       return `<label class="horse ${on ? "sel" : ""} ${h.scratched ? "scr" : ""}">
         <input type="radio" name="hn" value="${h.number}" data-act="sel" data-id="${r.id}" ${on ? "checked" : ""} ${h.scratched ? "disabled" : ""}>
         <span class="no ${waku ? `w${waku}` : ""}" title="${waku ? `${waku}枠` : ""}">${h.number}</span>
         <span><span class="hn">${esc(h.horse_name)}${!h.scratched && Number(h.place_odds_min) === 1 ? `<span class="warn-tag">複勝1.0倍：当たっても増えないことがあります</span>` : ""}</span><small>${esc(sub)}</small></span>
-        <span class="od">${h.win_odds ?? "-"}<small>${place}</small></span>
+        <span class="od">${odds1(h.win_odds)}<small>${place}</small></span>
       </label>`;
     }).join("");
     const mineText = mine
@@ -559,7 +609,7 @@ function revealRaces() {
     const b = betOf(r.id);
     // 今日以降のレースと、まだやること（購入・結果待ち）があるレースだけ。終わったレースは「記録」へ
     return d?.revealed && (r.race_date >= todayJst() || needsAction(r) || (b && b.outcome === "pending"));
-  }).sort((a, b) => (needsAction(b) - needsAction(a)) || byPost(b, a));  // やることがあるレースを上に、新しい順
+  }).sort((a, b) => (needsAction(b) - needsAction(a)) || (needsAction(a) ? byPost(a, b) : byPost(b, a)));  // やることがあるレースを上に（発走順）、あとは新しい順
 }
 
 function needsAction(r) {
@@ -574,7 +624,58 @@ function renderReveal() {
     return `<section class="card"><p>発表中のレースはありません。</p>
       <p class="muted">締め切りの時刻になると、ここに二人の指名と理由が一斉に表示されます。</p></section>`;
   }
-  return list.map(renderRevealCard).join("");
+  return unrecordedNotice(list) + correctionNotice() + sameDayNotice(list) + list.map(renderRevealCard).join("");
+}
+
+// ---------- 発表のいちばん上の案内 ----------
+const waitingFix = (id) => (D().corrections || []).find((c) => c.race_id === id);
+// 購入が未記録のレース
+function unrecordedNotice(list) {
+  return list.filter((r) => decisionOf(r.id)?.decision === "match" && !betOf(r.id) && !waitingFix(r.id) && t(r.post_time) < now()).sort(byPost)
+    .map((r) => `<div class="alert"><b>購入が未記録のレースがあります</b><br>${md(r.post_time)} ${esc(shortName(r.name))}<small>記録するまで、後のレースを購入できません</small><button class="small" data-act="gocard" data-id="${r.id}">このレースを見る</button></div>`).join("");
+}
+// 購入の事後入力の確認（入力した人には「確認待ち」）
+function correctionNotice() {
+  return (D().corrections || []).map((c) => {
+    const r = D().races.find((x) => x.id === c.race_id);
+    const n = betOf(c.race_id)?.horse_number ?? decisionOf(c.race_id)?.horse_number;
+    const line = `${r ? `${md(r.post_time)} ${esc(shortName(r.name))}` : ""} ${n}番の複勝 <b>${yen(c.amount)}</b>`;
+    return c.requested_by === D().uid
+      ? `<div class="alert"><b>相手の確認待ちです</b><br>${line}<small>確認されるまで、資金には入りません</small><p class="error" id="fixerr"></p><button class="small" data-act="fixno" data-id="${c.race_id}">取り下げる</button></div>`
+      : `<div class="alert"><b>購入の事後入力を確認してください</b><br>${esc(nameOf(c.requested_by))}の入力：${line}<p class="error" id="fixerr"></p><button class="small" data-act="fixok" data-id="${c.race_id}">確認した</button> <button class="small" data-act="fixno" data-id="${c.race_id}">違います</button></div>`;
+  }).join("");
+}
+// 同じ日に2レース以上一致したとき：後のレースを購入できない可能性
+function sameDay(r) {
+  return D().races.filter((x) => x.race_date === r.race_date && decisionOf(x.id)?.decision === "match").sort(byPost);
+}
+const gapMin = (a, b) => Math.round((t(b.post_time) - t(a.post_time)) / 60e3);
+const gapText = (races) => (races.slice(1).some((r, i) => gapMin(races[i], r) < 30) ? "発走の間隔が短いため" : "結果が間に合わないことがあるため");
+function sameDayNotice(list) {
+  return [...new Set(list.map((r) => r.race_date))].map((d) => {
+    const races = sameDay({ race_date: d });
+    if (races.length < 2 || races.slice(1).every((r) => betOf(r.id))) return "";
+    return `<div class="alert"><b>${d === todayJst() ? "今日は" : `${dayLabel(d)} は`}${races.length}レースで一致しました</b>
+      <table>${races.map((r, i) => `<tr><td>${i + 1}. ${esc(shortName(r.name))}</td><td>発走 ${hm(r.post_time)}${i ? `（${gapMin(races[i - 1], r) ? `${gapMin(races[i - 1], r)}分後` : "同時刻"}）` : ""}</td></tr>`).join("")}</table>
+      後のレースは、先のレースの結果が出てから金額が決まります。${gapText(races)}、<b>購入できない可能性があります。</b>
+      <small>先のレースを「買わなかった」にすると、後のレースを全額で買えます</small></div>`;
+  }).join("");
+}
+
+// ---------- 購入の事後入力 ----------
+function lateForm(r) {
+  if (!D().corrections || D().corrections.length) return "";
+  const b = betOf(r.id), d = decisionOf(r.id);
+  if (!(D().results || []).some((x) => x.race_id === r.id) || (d?.decision !== "match" && !b)) return "";
+  if (D().restarts.some((x) => t(x.started_at) >= t(r.post_time))) return "";   // 前の挑戦
+  if (D().bets.some((x) => x.status === "purchased" && byPost(x, r) > 0)) return "";   // あとのレースの購入がある
+  const max = Math.floor((b?.status === "purchased" ? b.stake_before ?? b.planned_amount : D().fund.rolling) / 100) * 100;
+  if (max < 100) return "";
+  return `<div class="box gray"><b>${b?.status === "purchased" ? "購入額を訂正する" : "購入したのに入力できなかったとき"}</b>
+    <label class="field">実際に買った金額（100円単位）<input type="number" id="la-${S.tab}-${r.id}" value="${b?.status === "purchased" ? b.actual_amount : max}" step="100" min="100" max="${max}"></label>
+    <p class="muted">入力できる上限 ${yen(max)}。相手が確認すると確定します。</p>
+    <p class="error" id="lerr-${r.id}"></p>
+    <button class="primary" style="width:100%" data-act="late" data-id="${r.id}">購入を事後入力する</button></div>`;
 }
 
 function pickLines(r) {
@@ -597,7 +698,7 @@ function renderRevealCard(r) {
   if (b) box = betBlock(r, b);
   else if (d.decision === "match") box = `<div class="box ok" id="pv-${r.id}">購入金額を計算中…</div>`;
   else box = `<div class="box gray"><b>${d.decision === "excluded" ? "対象外" : "見送り・持ち越し"}</b><br>${esc(d.note)}</div>`;
-  return `<section class="card">
+  return `<section class="card" id="card-${r.id}">
     <h2>${raceTitle(r)} ${stTag(r)}</h2>
     <div class="muted">${md(r.post_time)} ${esc(r.venue)}${r.race_no}R ・ 発走 ${hm(r.post_time)}</div>
     ${pickLines(r)}
@@ -614,6 +715,12 @@ async function fillPreviews() {
       if (!p.ok) {
         el.className = "box warn";
         el.innerHTML = `<b>一致：${decisionOf(r.id).horse_number}番</b><br>${esc(p.message)}`;
+        const day = sameDay(r);
+        if (day.findIndex((x) => x.id === r.id) > 0 && t(r.post_time) > now()) el.innerHTML += `<br><b>${gapText(day)}、購入できない可能性があります</b>`;
+        // 結果が出たあと：事後入力か「買わなかった」
+        if (D().corrections && (D().results || []).some((x) => x.race_id === r.id) && !waitingFix(r.id)) {
+          el.innerHTML += `${lateForm(r)}<p class="error" id="berr-${r.id}"></p><button data-act="nobuy" data-id="${r.id}">買わなかった</button>`;
+        }
         continue;
       }
       const late = now() > t(r.post_time) ? `<p class="muted">※発走時刻を過ぎています。押した時刻が記録に残ります。</p>` : "";
@@ -835,7 +942,7 @@ function ledgerCard() {
       refund: ["gray", yen(b.payout), "（返還）"],
     }[b.outcome] || ["warn", "結果待ち", ""];
     return `<div class="lg">
-      <div><span class="lg-k ${cls}">${koro ? `${koro}コロ目` : "返還"}</span> <span class="muted">${md(b.post_time)}</span></div>
+      <div><span class="lg-k ${cls}">${koro ? `${koro}コロ目` : "返還"}</span> <span class="muted">${md(b.post_time)}</span>${b.entered_after ? ` <span class="badge warn">事後入力</span>` : ""}</div>
       <div>${r ? raceTitle(r) : ""}</div>
       <div>${b.horse_number}番 ${esc(name)}</div>
       <div class="lg-y ${cls}"><span>${yen(b.actual_amount)} →</span><b>${to}</b>${note ? `<span>${note}</span>` : ""}</div>
@@ -915,6 +1022,7 @@ function renderRecord() {
     ${personalBests()}
     ${soloWorld()}
     ${challengesCard(f, pendingRace)}
+    ${correctionNotice()}
     ${ledgerCard()}
     <section class="card">
       <h2>これまでのレース</h2>
@@ -957,13 +1065,14 @@ function histRow(r) {
   if (b?.status === "purchased") {
     money = ` ・ ${yen(b.actual_amount)}${b.payout != null ? ` → ${yen(b.payout)}` : ""}`;
   }
-  const late = b?.recorded_late ? ` <span class="badge warn">発走後に記録（${hm(b.recorded_at)}）</span>` : "";
+  const late = b?.entered_after ? ` <span class="badge warn">事後入力</span>` : b?.recorded_late ? ` <span class="badge warn">発走後に記録（${hm(b.recorded_at)}）</span>` : "";
   return `<details class="hist" data-id="${r.id}" ${S.openHist.has(r.id) ? "open" : ""}>
     <summary><span class="htitle"><span class="hname">${md(r.post_time)} ${esc(shortName(r.name))}</span>${gradeBadge(r.grade)}</span>${badge}</summary>
     <div class="muted">${d.decision === "excluded" ? esc(d.note) : `${nums}${money}`}${late}</div>
     ${d.decision === "excluded" ? "" : pickLines(r)}
     ${d.decision !== "excluded" && d.decision !== "match" ? `<p class="muted">${esc(d.note)}</p>` : ""}
     ${top3Block(r.id)}
+    ${S.openHist.has(r.id) || b || d.decision === "match" ? lateForm(r) : ""}
   </details>`;
 }
 
@@ -1037,6 +1146,7 @@ tabs.addEventListener("click", (e) => {
   if (!b) return;
   if (b.dataset.tab === "pick" && S.tab !== "pick") S.pickDate = null;   // 指名画面に入るたびに今日の日付から
   S.tab = b.dataset.tab;
+  S.fxShown.clear();   // 画面を開くたびに演出を流す
   render();
   window.scrollTo(0, 0);
 });
@@ -1052,6 +1162,7 @@ app.addEventListener("input", (e) => {
 });
 
 app.addEventListener("change", (e) => {
+  if (e.target.id === "starttab") return saveSetting("start_tab", e.target.value);
   if (e.target.dataset.act === "sel") {
     S.sel[e.target.dataset.id] = Number(e.target.value);
     const keep = document.getElementById("reason")?.value;
@@ -1073,12 +1184,33 @@ document.addEventListener("click", async (e) => {
       help.hidden = true;
       return;
     case "rename":
-      if (S.data) showNameSetup(true);
+      if (S.data) showSettings();
       return;
-    case "cancelname":
+    case "editname":
+      return showNameSetup(true);
+    case "setsw":
+      return saveSetting(id, !D().my[id]);
+    case "closeset":
       S.naming = false;
       tabs.hidden = false;
       return render();
+    case "gocard":
+      document.getElementById(`card-${id}`)?.scrollIntoView({ block: "center", behavior: "smooth" });
+      return;
+    case "late": {
+      const amt = Number(val(`la-${S.tab}-${id}`));
+      if (!amt || amt < 100 || amt % 100 !== 0) return showErr(`lerr-${id}`, "金額は100円単位で入力してください");
+      if (!confirm(`${yen(amt)} 購入していたことを事後入力します。相手が確認すると確定します。よろしいですか？`)) return;
+      return act(() => q(sb.rpc("request_late_bet", { r: id, p_amount: amt })), `lerr-${id}`);
+    }
+    case "fixok":
+      if (!confirm("この事後入力を確認して、記録を確定します。よろしいですか？")) return;
+      return act(() => q(sb.rpc("resolve_late_bet", { r: id, p_ok: true })), "fixerr");
+    case "fixno":
+      if (!confirm("この事後入力を取り消します。よろしいですか？")) return;
+      return act(() => q(sb.rpc("resolve_late_bet", { r: id, p_ok: false })), "fixerr");
+    case "cancelname":
+      return showSettings();
     case "savename": {
       const name = val("dname").trim();
       if (!name) return showErr("nerr", "表示名を入力してください");

@@ -422,3 +422,22 @@ button.danger { color: var(--ng); border-color: var(--ng); }
 .lg-k.ng, .lg-y.ng { background: var(--ng-bg); color: var(--ng); }
 .lg-k.warn, .lg-y.warn { background: var(--warn-bg); color: var(--warn); }
 .lg-k.gray, .lg-y.gray { background: var(--gray-bg); color: var(--text); }
+
+/* 案内・設定 */
+.alert { border: 1.5px solid var(--warn); background: var(--warn-bg); color: var(--warn); border-radius: 12px; padding: 11px 13px; margin: 10px; font-size: 14px; }
+.alert small { display: block; font-size: 12px; margin-top: 4px; }
+.alert button { margin-top: 6px; }
+.alert table { width: 100%; margin: 6px 0; font-size: 13px; }
+.alert td:last-child { text-align: right; white-space: nowrap; }
+.set { display: flex; justify-content: space-between; align-items: center; gap: 10px; border-top: 1px solid var(--line); padding: 11px 0; }
+.set small { display: block; font-size: 12px; color: var(--muted); }
+.set select { width: 130px; }
+.sw { width: 46px; height: 26px; padding: 0; border: 0; border-radius: 999px; background: var(--muted); position: relative; flex-shrink: 0; }
+.sw::after { content: ""; position: absolute; width: 20px; height: 20px; border-radius: 50%; background: #fff; left: 3px; top: 3px; }
+.sw[aria-checked="true"] { background: #378add; }
+.sw[aria-checked="true"]::after { left: 23px; }
+.sw:disabled { opacity: .5; }
+.hpic .badge, .hpic .conf-tag { margin: 2px 0; }
+.hpic .conf { height: 48px; margin: 0; display: flex; align-items: center; justify-content: center; }
+.hpic .lg-y { margin-top: 4px; }
+.hpic .gchip { display: inline-block; font-size: 12px; padding: 2px 9px; }
