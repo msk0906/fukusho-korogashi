@@ -57,8 +57,11 @@ def get_page(path: str, cname: str, post: bool = True) -> BeautifulSoup:
 
 
 def race_key(cname: str) -> str | None:
-    """CNAME からレース番号（20桁：場・年・回・日・R・日付）を取り出す。"""
-    m = re.search(r"(?:dde|sde|ou)10(\d{20})", cname or "")
+    """CNAME からレース番号（20桁：場・年・回・日・R・日付）を取り出す。
+
+    種類の直後の2桁は「10」のほかに「01」のこともある（木曜に馬番が先に発表されるGⅠなど）。
+    """
+    m = re.search(r"(?:dde|sde|ou)(?:10|01)(\d{20})", cname or "")
     return m.group(1) if m else None
 
 
@@ -116,6 +119,7 @@ def parse_grade_races(soup: BeautifulSoup) -> list[dict]:
             "id": key,
             "cname": cname,
             "odds_cname": odds_cname,
+            "numbered": "馬番確定" in a.get_text(),   # 入口ページの「馬番確定」の表示
             "name": name,
             "grade": grade or "重賞",
             "is_jump": ("jg" in src.lower()) or ("J" in alt),

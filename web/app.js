@@ -23,7 +23,7 @@ if (DEMO) {
   throw new Error("config missing");
 }
 const sb = createClient(cfg.SUPABASE_URL, cfg.SUPABASE_KEY);
-const fx = await import("./fx.js?v=20261203j");
+const fx = await import("./fx.js?v=20261203k");
 
 // ---------- 状態 ----------
 const S = {
@@ -1300,9 +1300,26 @@ document.addEventListener("click", async (e) => {
       if (S.refreshing) return;
       S.refreshing = true;
       render();
-      try { await loadAll(); } catch (e) { console.error(e); }
-      S.refreshing = false;
-      return render();
+      {
+        let msg = "";
+        try {       // その場でJRAから取得（別の取得が動いていたら、終わるまで待つ）
+          for (let i = 0; i < 8; i++) {
+            const { data, error } = await sb.functions.invoke("sync", { body: {} });
+            if (error) throw error;
+            if (data?.errors?.length) msg = `一部を取得できませんでした。\n${data.errors.join("\n")}`;
+            if (!data?.running) break;
+            await new Promise((r) => setTimeout(r, 5000));
+          }
+        } catch (e) {
+          console.error(e);
+          msg = "JRAから取得できませんでした。少し待ってからもう一度押してください";
+        }
+        try { await loadAll(); } catch (e) { console.error(e); }
+        S.refreshing = false;
+        render();
+        if (msg) alert(msg);
+      }
+      return;
     case "gradefilter":
       S.gradeFilter = id;
       try { localStorage.setItem("gradeFilter", S.gradeFilter); } catch { /* 覚えられなくても絞り込みはできる */ }

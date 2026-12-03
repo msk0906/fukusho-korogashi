@@ -3,6 +3,7 @@
 動くタイミング：毎日7時〜21時45分の15分ごと（races.yml）
 JRAに負担をかけないための決まり：
   - 出馬表：レース当日と前日は毎回、それより先のレースは3時間に1回だけ取りに行く
+    （「馬番確定」と出ているのに馬番が未登録のレースは、3時間たっていなくてもすぐ取りに行く）
   - 特別レース登録馬：前回から3時間たったときだけ取りに行く（1日5回程度）
 
 1. 出馬表が出ている重賞（木曜16時頃〜）
@@ -34,6 +35,11 @@ def recently_fetched(race_ids: list[str]) -> dict[str, dt.datetime]:
     return {r["id"]: dt.datetime.fromisoformat(r["card_fetched_at"]) for r in rows if r.get("card_fetched_at")}
 
 
+def has_numbers(race_id: str) -> bool:
+    """馬番がもう登録されているか。"""
+    return bool(db.select("horses", {"race_id": f"eq.{race_id}", "number": "not.is.null", "select": "race_id", "limit": "1"}))
+
+
 def sync_horses(race_id: str, horses: list[dict]) -> None:
     if not horses:
         return
@@ -54,7 +60,8 @@ def register_from_cards(today: dt.date) -> set[str]:
     now = jra.now_jst()
     for r in races:
         far = (r["race_date"] - today).days >= 2
-        if far and r["id"] in last and now - last[r["id"]] < FAR_INTERVAL:
+        recent = r["id"] in last and now - last[r["id"]] < FAR_INTERVAL
+        if far and recent and not (r["numbered"] and not has_numbers(r["id"])):
             done.add(r["id"])
             print(f"  {r['name']}: 3時間以内に取得済み（2日以上先のため）")
             continue
