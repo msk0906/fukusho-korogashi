@@ -280,9 +280,11 @@ async function run(db, manual, log) {
     }
   });
 
-  // 2. 今日のオッズ（発走前だけ）
+  // 2. 今日と明日のオッズ（発走前だけ。GⅠなどは前日から発売される）
   await step("オッズ", async () => {
-    const races = await q(db.from("races").select("id,name,odds_cname").eq("race_date", today).gt("post_time", new Date().toISOString()));
+    const tomorrow = new Date(Date.now() + 33 * 3600e3).toISOString().slice(0, 10);
+    const races = await q(db.from("races").select("id,name,odds_cname").gte("race_date", today).lte("race_date", tomorrow)
+      .gt("post_time", new Date().toISOString()));
     for (const r of races) {
       if (!r.odds_cname) continue;
       await step(r.name, async () => {

@@ -441,3 +441,10 @@ button.danger { color: var(--ng); border-color: var(--ng); }
 .hpic .conf { height: 48px; margin: 0; display: flex; align-items: center; justify-content: center; }
 .hpic .lg-y { margin-top: 4px; }
 .hpic .gchip { display: inline-block; font-size: 12px; padding: 2px 9px; }
+
+/* 発表：提出状況と「結果発表」ボタン */
+.subrows { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; margin: 10px 0; font-size: 14px; }
+.subrows div { display: flex; justify-content: space-between; gap: 8px; }
+.subrows div + div { margin-top: 4px; }
+.subrows .ok { color: var(--ok); font-weight: 700; }
+button.announce { width: 100%; min-height: 50px; font-size: 17px; }

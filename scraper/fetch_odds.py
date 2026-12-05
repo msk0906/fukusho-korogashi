@@ -29,8 +29,9 @@ def claim(race_id: str) -> bool:
 
 def main() -> None:
     now = jra.now_jst()
+    tomorrow = (now.date() + dt.timedelta(days=1)).isoformat()
     races = db.select("races", {
-        "race_date": f"eq.{now.date().isoformat()}",
+        "and": f"(race_date.gte.{now.date().isoformat()},race_date.lte.{tomorrow})",   # 前日発売のレースも
         "select": "id,name,post_time,odds_cname",
     })
     races = [r for r in races if dt.datetime.fromisoformat(r["post_time"]) > now]
