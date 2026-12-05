@@ -23,7 +23,7 @@ if (DEMO) {
   throw new Error("config missing");
 }
 const sb = createClient(cfg.SUPABASE_URL, cfg.SUPABASE_KEY);
-const fx = await import("./fx.js?v=20261205e");
+const fx = await import("./fx.js?v=20261205f");
 
 // ---------- 状態 ----------
 const S = {
@@ -729,12 +729,25 @@ function currentWeek() {
   return k ? { key: k, last: last[k] } : null;
 }
 const shortDay = (d) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}(${wdOf(d)})`;
+// 今週のレースの並び（上ほど優先）：
+//  0 まだ指名していない締め切り前 → 1 買って結果待ち → 2 指名済みの締め切り前 → 3 見送り・買わなかった（結果待ち） → 4 結果が出た
+function weekRank(r) {
+  const d = decisionOf(r.id), b = betOf(r.id);
+  if (!d?.revealed || t(r.deadline) > now()) return myPick(r.id) ? 2 : 0;
+  if (resultOf(r.id)) return 4;
+  if (b?.status === "purchased") return 1;
+  return 3;
+}
+// 同じ順位の中：先のものは時間が近い順、結果が出たものは新しい順
+const weekOrder = (a, b) => (weekRank(a) === 4 ? byPost(b, a)
+  : weekRank(a) === 0 || weekRank(a) === 2 ? t(a.deadline) - t(b.deadline) || byPost(a, b) : byPost(a, b));
 
 // 発表画面：今週のレースを、一致・見送りに関係なく日付ごとに残す。やることがあるレースは上に
 function renderReveal() {
   const res = resultRaces(), wait = waitingRaces();
   const top = unrecordedNotice(res) + correctionNotice() + sameDayNotice(res);
   const closed = revealRaces().filter((r) => !announced(r.id)).sort(byPost);
+  // 今やること：購入待ち（発走が近い順）→ 結果発表 → 相手の入力の確認
   const todo = res.filter((r) => buyWaiting(r) || waitingFix(r.id)).sort(byPost);
   const busy = new Set([...closed, ...todo].map((r) => r.id));
   const wk = currentWeek();
@@ -742,9 +755,10 @@ function renderReveal() {
   // 今週のレース：指名できる締め切り前のレースと、公開済みのレース（対象外は出さない）
   const week = D().races.filter((r) => !busy.has(r.id) && (wait.some((x) => x.id === r.id)
     || (inWeek(r) && decisionOf(r.id)?.revealed && decisionOf(r.id)?.decision !== "excluded" && announced(r.id))))
-    .sort(byPost);
+    .sort((a, b) => (weekRank(a) - weekRank(b)) || weekOrder(a, b));
+  const buys = todo.filter((r) => !waitingFix(r.id)), fixes = todo.filter((r) => waitingFix(r.id));
   const todoHtml = closed.length || todo.length
-    ? `<div class="grplbl">今やること</div>${closed.map(renderAnnounceCard).join("")}${todo.map(resultCard).join("")}` : "";
+    ? `<div class="grplbl">今やること</div>${buys.map(resultCard).join("")}${closed.map(renderAnnounceCard).join("")}${fixes.map(resultCard).join("")}` : "";
   const days = [...new Set(D().races.filter(inWeek).map((r) => r.race_date))].sort();
   const weekHead = wk ? `<div class="grplbl">今週のレース</div>
     <p class="muted wknote">${days.map(shortDay).join("・")} ・ ${shortDay(shiftDate(wk.last, 1))}に次の週へ入れ替わります</p>` : "";
