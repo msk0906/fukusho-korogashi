@@ -23,7 +23,7 @@ if (DEMO) {
   throw new Error("config missing");
 }
 const sb = createClient(cfg.SUPABASE_URL, cfg.SUPABASE_KEY);
-const fx = await import("./fx.js?v=20261205d");
+const fx = await import("./fx.js?v=20261205e");
 
 // ---------- 状態 ----------
 const S = {
@@ -706,39 +706,64 @@ function stepsBar(r) {
   else cur = 4;
   const labels = ["発表待ち", "発表", skip ? (d.decision === "match" ? "購入なし" : "見送り") : "購入", "結果"];
   return `<div class="prog">${labels.map((l, i) => {
-    const cls = skip && i === 2 ? "skip" : skip && i > 2 ? "" : i < cur ? "done" : i === cur ? "now" : "";
+    const cls = skip && i === 2 ? "skip" : skip && i > 2 ? (resultOf(r.id) ? "done" : "") : i < cur ? "done" : i === cur ? "now" : "";
     return `<span class="${cls}">${l}</span>`;
   }).join("")}</div>`;
 }
 
-// 発表画面：発表待ちから結果まで、レースごとに1枚のカードで進む
-function renderReveal() {
-  const list = revealRaces(), wait = waitingRaces().sort(byPost), res = resultRaces();
-  const top = unrecordedNotice(res) + correctionNotice() + sameDayNotice(res);
-  const closed = list.filter((r) => !announced(r.id)).sort(byPost);
-  const opened = list.filter((r) => announced(r.id));
-  const todo = res.filter((r) => buyWaiting(r) || waitingFix(r.id)).sort(byPost);
-  const pending = res.filter((r) => betOf(r.id)?.outcome === "pending");
-  // 買わなかったレースも発走までは残す（記録の取り消しができるように）
-  const noBuy = D().races.filter((r) => betOf(r.id)?.status === "not_purchased" && t(r.post_time) > now());
-  const waitList = [...pending, ...opened, ...noBuy].sort(byPost);
-  const done = res.filter((r) => ["hit", "miss", "refund"].includes(betOf(r.id)?.outcome)).sort((a, b) => byPost(b, a));
-  if (!closed.length && !todo.length && !wait.length && !waitList.length && !done.length) {
-    return `${top}<section class="card"><p>発表中のレースはありません。</p>
-      <p class="muted">指名できるようになったレースがここに出ます。締め切り（15時）のあと「結果発表」を押すと、二人の指名と理由が表示されます。一致したらここで購入を記録し、レース後に結果が入ります。直近2週間より前のレースは「記録」で見られます。</p></section>`;
+// ---------- 今週のレース ----------
+// 土・日・月（祝日）の開催をひとまとまりにする。まとまりの名前は、その週末の土曜の日付
+//  （平日の開催はめったにない。火・水は前の週末、木・金（祝日）は次の週末のまとまりに入れる）
+function weekKey(d) {
+  const shift = { 6: 0, 0: -1, 1: -2, 2: -3, 3: -4, 4: 2, 5: 1 }[new Date(`${d}T12:00:00Z`).getUTCDay()];
+  return shiftDate(d, shift);
+}
+// いま表示する週：最後の開催日がまだ終わっていない、いちばん早いまとまり（最後の開催日の翌日に次へ入れ替わる）
+function currentWeek() {
+  const today = todayJst(), last = {};
+  for (const r of D().races) {
+    const k = weekKey(r.race_date);
+    if (!last[k] || r.race_date > last[k]) last[k] = r.race_date;
   }
-  const group = (label, cards) => (cards.length ? `<div class="grplbl">${label}</div>${cards.join("")}` : "");
+  const k = Object.keys(last).filter((x) => last[x] >= today).sort()[0];
+  return k ? { key: k, last: last[k] } : null;
+}
+const shortDay = (d) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}(${wdOf(d)})`;
+
+// 発表画面：今週のレースを、一致・見送りに関係なく日付ごとに残す。やることがあるレースは上に
+function renderReveal() {
+  const res = resultRaces(), wait = waitingRaces();
+  const top = unrecordedNotice(res) + correctionNotice() + sameDayNotice(res);
+  const closed = revealRaces().filter((r) => !announced(r.id)).sort(byPost);
+  const todo = res.filter((r) => buyWaiting(r) || waitingFix(r.id)).sort(byPost);
+  const busy = new Set([...closed, ...todo].map((r) => r.id));
+  const wk = currentWeek();
+  const inWeek = (r) => wk && weekKey(r.race_date) === wk.key;
+  // 今週のレース：指名できる締め切り前のレースと、公開済みのレース（対象外は出さない）
+  const week = D().races.filter((r) => !busy.has(r.id) && (wait.some((x) => x.id === r.id)
+    || (inWeek(r) && decisionOf(r.id)?.revealed && decisionOf(r.id)?.decision !== "excluded" && announced(r.id))))
+    .sort(byPost);
+  const todoHtml = closed.length || todo.length
+    ? `<div class="grplbl">今やること</div>${closed.map(renderAnnounceCard).join("")}${todo.map(resultCard).join("")}` : "";
+  const days = [...new Set(D().races.filter(inWeek).map((r) => r.race_date))].sort();
+  const weekHead = wk ? `<div class="grplbl">今週のレース</div>
+    <p class="muted wknote">${days.map(shortDay).join("・")} ・ ${shortDay(shiftDate(wk.last, 1))}に次の週へ入れ替わります</p>` : "";
+  if (!week.length) {
+    return `${top}${todoHtml}${weekHead}<section class="card"><p>今週のレースはまだありません。</p>
+      <p class="muted">枠順が出て指名できるようになったレースがここに出ます。締め切り（15時）のあと「結果発表」を押すと、二人の指名と理由が表示されます。一致・見送りに関係なく、その週の開催が終わるまで残ります。前の週のレースは「記録」で見られます。</p></section>`;
+  }
   let lastDate = "";
-  const doneCards = done.map((r) => {
+  const cards = week.map((r) => {
     const head = r.race_date !== lastDate ? `<div class="daylbl">${dayLabel(r.race_date)}</div>` : "";
     lastDate = r.race_date;
-    return head + resultCard(r);
+    const d = decisionOf(r.id), b = betOf(r.id);
+    let card;
+    if (!d?.revealed || t(r.deadline) > now()) card = renderWaitCard(r);
+    else if (resultOf(r.id) || (d.decision === "match" && b?.status !== "not_purchased")) card = resultCard(r);
+    else card = renderRevealCard(r);   // 見送り・買わなかった（結果が出るまでは理由も見せる）
+    return head + card;
   });
-  return top
-    + group("今やること", [...closed.map(renderAnnounceCard), ...todo.map(resultCard)])
-    + group("締め切り前", wait.map(renderWaitCard))
-    + group("発走・結果待ち", waitList.map((r) => (decisionOf(r.id)?.decision === "match" && betOf(r.id)?.status === "purchased" ? resultCard(r) : renderRevealCard(r))))
-    + group("結果（直近2週間）", doneCards);
+  return top + todoHtml + weekHead + cards.join("");
 }
 
 // 二人の提出状況（中身は出さない）
@@ -1100,18 +1125,22 @@ function resultCard(r) {
   const d = decisionOf(r.id), b = betOf(r.id), res = resultOf(r.id);
   const bought = b?.status === "purchased";
   let badge, sub;
-  if (bought && b.outcome === "hit") badge = `<span class="badge gold">🎯 的中 ${D().streak.at[r.id] || ""}コロ</span>`;
+  if (d.decision !== "match") badge = `<span class="badge">見送り</span>`;
+  else if (b?.status === "not_purchased") badge = `<span class="badge">買わなかった</span>`;
+  else if (bought && b.outcome === "hit") badge = `<span class="badge gold">🎯 的中 ${D().streak.at[r.id] || ""}コロ</span>`;
   else if (bought && b.outcome === "miss") badge = `<span class="badge ng">ハズレ</span>`;
   else if (bought && b.outcome === "refund") badge = `<span class="badge">返還</span>`;
   else if (bought) badge = `<span class="badge info">結果待ち</span>`;
   else if (waitingFix(r.id)) badge = `<span class="badge warn">相手の確認待ち</span>`;
   else badge = `<span class="badge warn">購入待ち</span>`;
-  sub = bought && b.outcome !== "pending"
-    ? `${horseChip(r.id, b.horse_number)} の複勝 ${yen(b.actual_amount)} → <b>${yen(b.payout)}</b>`
-    : `${horseChip(r.id, d.horse_number)} で一致`;
+  const skipNote = String(d.note ?? "").replace(/^指名が違うため見送り（[^）]*）/, "意見が割れた").replace(/（資金は持ち越し）$/, "");
+  sub = d.decision !== "match" ? `${esc(skipNote || "見送り")}（資金は持ち越し）`
+    : bought && b.outcome !== "pending"
+      ? `${horseChip(r.id, b.horse_number)} の複勝 ${yen(b.actual_amount)} → <b>${yen(b.payout)}</b>`
+      : `${horseChip(r.id, d.horse_number)} で一致${b?.status === "not_purchased" ? "（資金は持ち越し）" : ""}`;
   // 購入の操作：買う前は金額と「買った／買わなかった」、買ったあとは結果待ち（取り消し・手入力）
   const fix = waitingFix(r.id);
-  const buyBox = fix ? "" : !b ? `<div class="box ok" id="pv-${r.id}">購入金額を計算中…</div>`
+  const buyBox = fix || d.decision !== "match" ? "" : !b ? `<div class="box ok" id="pv-${r.id}">購入金額を計算中…</div>`
     : bought && b.outcome === "pending" ? betBlock(r, b) : "";
   const lines = ROLES.map((role) => {
     const p = player(role);

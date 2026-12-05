@@ -22,6 +22,7 @@ const races = [
   race("R1", "見本賞", "G3", "東京", 11, N + 0.5 * H, N - 0.5 * H),
   race("R2", "見本カップ", "G2", "中山", 11, N + 0.7 * H, N - 0.5 * H),
   race("R3", "おためしハンデキャップ", "G3", "阪神", 11, N + 0.6 * H, N - 0.5 * H),
+  race("S1", "わかれ道ステークス", "G3", "阪神", 10, N - 2 * H, N - 3 * H),
   race("W1", "結果待ちステークス", "G3", "京都", 11, N - 0.2 * H, N - 1.5 * H),
   race("P4", "未記録カップ", "G3", "東京", 11, N - 26 * H, N - 27 * H),
   race("P1", "練習ステークス", "G2", "京都", 11, N - 3 * 86400e3, N - 3 * 86400e3 - 0.7 * H),
@@ -56,6 +57,8 @@ const T = {
   picks: [
     { race_id: "D1", user_id: BRO, horse_number: 5, reason: "（デモ）相手の指名は締め切りまで見えません", confident: true },
     { race_id: "D2", user_id: ME, horse_number: 3, reason: "（デモ）自分の指名は締め切り前でも確認できます", confident: true },
+    { race_id: "S1", user_id: ME, horse_number: 2, reason: "差し馬に向く流れ" },
+    { race_id: "S1", user_id: BRO, horse_number: 7, reason: "先行有利" },
     { race_id: "W1", user_id: ME, horse_number: 4, reason: "展開が向きそう" },
     { race_id: "W1", user_id: BRO, horse_number: 4, reason: "前走が強かった" },
     { race_id: "R1", user_id: ME, horse_number: 1, reason: "前走の内容が良い", confident: true },
@@ -81,6 +84,7 @@ const T = {
   app_settings: { id: 1, initial_amount: 10000, goal_amount: 100000 },
   results: [
     { race_id: "P1", places: placesOf([5, 3, 1, 8, 2, 6, 4, 7]), top3: top3(5, 3, 1), place_payouts: { 5: 180, 3: 320, 1: 250 }, scratched: [] },
+    { race_id: "S1", places: placesOf([2, 5, 1, 8, 3, 6, 7, 4]), top3: top3(2, 5, 1), place_payouts: { 2: 180, 5: 320, 1: 250 }, scratched: [] },
     { race_id: "P4", places: placesOf([1, 2, 3, 5, 7, 6, 8, 4]), top3: top3(1, 2, 3), place_payouts: { 1: 180, 2: 320, 3: 250 }, scratched: [] },
     { race_id: "P2", places: placesOf([1, 7, 4, 8, 6, 3, 5, 2]), top3: top3(1, 7, 4), place_payouts: { 1: 180, 7: 320, 4: 250 }, scratched: [] },
     { race_id: "P3", places: placesOf([4, 6, 2, 5, 8, 7, 1, 3]), top3: top3(4, 6, 2), place_payouts: { 4: 180, 6: 320, 2: 250 }, scratched: [] },
@@ -88,7 +92,7 @@ const T = {
   // おためし記念のハズレのあと、第2回挑戦を始めた例
   restarts: [{ id: 1, started_at: iso(N - 9 * 86400e3), initial_amount: 10000, reason: "bust", ended_amount: 0 }],
   bet_corrections: [], user_settings: [],
-  horses: [...horses("P4", true), ...horses("D1", true), ...horses("D2", true), ...horses("D3", false), ...horses("R1", true), ...horses("R2", true), ...horses("R3", true), ...horses("P3", true), ...horses("W1", true)],
+  horses: [...horses("P4", true), ...horses("D1", true), ...horses("D2", true), ...horses("D3", false), ...horses("R1", true), ...horses("R2", true), ...horses("R3", true), ...horses("P3", true), ...horses("W1", true), ...horses("S1", true)],
 };
 const RPC = {
   submission_status: () => races.flatMap((r) => T.players.map((p) => ({
@@ -96,6 +100,7 @@ const RPC = {
     confident: T.picks.some((k) => k.race_id === r.id && k.user_id === p.user_id && k.confident && k.horse_number != null),
   }))),
   all_decisions: () => [
+    { race_id: "S1", revealed: true, decision: "skip", horse_number: null, note: "指名が違うため見送り（2番と7番）（資金は持ち越し）" },
     { race_id: "W1", revealed: true, decision: "match", horse_number: 4, note: "" },
     { race_id: "P4", revealed: true, decision: "match", horse_number: 6, note: "" },
     { race_id: "R2", revealed: true, decision: "match", horse_number: 5, note: "" },
