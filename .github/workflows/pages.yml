@@ -34,7 +34,7 @@ jobs:
           window.APP_CONFIG = { SUPABASE_URL: "${SUPABASE_URL}", SUPABASE_KEY: "${SUPABASE_KEY}" };
           EOF
       - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v4
         with:
           path: web
       - id: deployment
