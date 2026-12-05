@@ -46,16 +46,24 @@ def main() -> None:
                     h["win_odds"] = final.get(h["number"])
             except Exception as e:  # オッズが取れなくても結果は保存する
                 print(f"  確定オッズを取得できませんでした: {e}")
-        db.upsert("results", [{
+        row = {
             "race_id": r["id"],
             "place_payouts": res["place_payouts"],
             "scratched": res["scratched"],
             "top3": res["top3"],
+            "places": res["places"],
             "source": "auto",
             "manual_outcome": None,
             "manual_payout": None,
             "fetched_at": jra.now_jst().isoformat(),
-        }], "race_id")
+        }
+        try:
+            db.upsert("results", [row], "race_id")
+        except Exception as e:  # places の列がまだないときは、着順なしで保存する
+            if "places" not in str(e):
+                raise
+            row.pop("places")
+            db.upsert("results", [row], "race_id")
         print(f"  {r['name']}: 複勝 {res['place_payouts']} 取消・除外 {res['scratched']}")
 
 

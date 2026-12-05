@@ -212,13 +212,14 @@ function parseResult(doc) {
     const n = int(line.querySelector("div.num")?.textContent), y = int(line.querySelector("div.yen")?.textContent);
     if (n != null && y != null) place_payouts[String(n)] = y;
   }
-  const scratched = [], top3 = [];
+  const scratched = [], top3 = [], places = {};
   for (const td of all(doc, "td.place")) {
     const tr = rowOf(td);
     if (!tr) continue;
     const n = int(tr.querySelector("td.num")?.textContent);
     if (isScratched(td.textContent)) { if (n != null) scratched.push(n); continue; }
     const place = int(td.textContent);
+    if (place != null && n != null) places[String(n)] = place;   // 全馬の着順
     if (place == null || place > 3 || n == null) continue;   // 同着があれば4頭以上になることもある
     const jockey = tr.querySelector("td.jockey"), age = tr.querySelector("td.age");
     top3.push({
@@ -235,7 +236,7 @@ function parseResult(doc) {
     const m = attr(a, "onclick").match(/'(pw151ou[^']+)'/);
     if (m) { odds_cname = m[1]; break; }
   }
-  return { place_payouts, scratched, top3, odds_cname };
+  return { place_payouts, scratched, top3, places, odds_cname };
 }
 
 // ---------- 取得と保存 ----------
@@ -304,7 +305,12 @@ async function run(db, manual, log) {
     const limit = new Date(Date.now() - 10 * 60e3).toISOString();
     const races = await q(db.from("races").select("id,name,odds_cname").gte("race_date", since).lt("post_time", limit));
     if (!races.length) return;
-    const have = new Set((await q(db.from("results").select("race_id").in("race_id", races.map((r) => r.id)))).map((x) => x.race_id));
+    // 結果がまだのレースと、全馬の着順（places）が入っていない自動取得の結果（入れ直す）
+    const got = await db.from("results").select("race_id,source,places").in("race_id", races.map((r) => r.id));
+    const rowsHave = got.error
+      ? await q(db.from("results").select("race_id").in("race_id", races.map((r) => r.id)))   // places の列がまだないとき
+      : got.data.filter((x) => x.source === "manual" || x.places);
+    const have = new Set(rowsHave.map((x) => x.race_id));
     const waiting = races.filter((r) => !have.has(r.id));
     if (!waiting.length) return;
     const top = new Map(parseGradeRaces(await getPage("/JRADB/accessS.html", "pw01sli00/AF")).map((g) => [g.id, g]));
@@ -321,10 +327,16 @@ async function run(db, manual, log) {
             res.top3.forEach((h) => { h.win_odds = final.get(h.number) ?? null; });
           } catch { /* 下で保存 */ }
         }
-        await q(db.from("results").upsert({
-          race_id: r.id, place_payouts: res.place_payouts, scratched: res.scratched, top3: res.top3,
+        const row = {
+          race_id: r.id, place_payouts: res.place_payouts, scratched: res.scratched, top3: res.top3, places: res.places,
           source: "auto", manual_outcome: null, manual_payout: null, fetched_at: new Date().toISOString(),
-        }, { onConflict: "race_id" }));
+        };
+        const up = await db.from("results").upsert(row, { onConflict: "race_id" });
+        if (up.error) {                    // places の列がまだないときは、着順なしで保存する
+          if (!/places/.test(up.error.message ?? "")) throw new Error(up.error.message);
+          const { places, ...rest } = row;
+          await q(db.from("results").upsert(rest, { onConflict: "race_id" }));
+        }
         log.push(`${r.name} 結果`);
       });
     }

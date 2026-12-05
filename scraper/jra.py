@@ -306,6 +306,7 @@ def parse_result(soup: BeautifulSoup) -> dict:
                 payouts[str(n)] = y
     scratched: list[int] = []
     top3: list[dict] = []
+    places: dict[str, int] = {}   # 全馬の着順
     for td in soup.select("td.place"):
         tr = td.find_parent("tr")
         if not tr:
@@ -317,6 +318,8 @@ def parse_result(soup: BeautifulSoup) -> dict:
                 scratched.append(n)
             continue
         place = _int(td.get_text())
+        if place is not None and n is not None:
+            places[str(n)] = place
         if place is not None and place <= 3 and n is not None:   # 同着があれば4頭以上になることもある
             horse = tr.select_one("td.horse a") or tr.select_one("td.horse")
             jockey = tr.select_one("td.jockey")
@@ -338,4 +341,4 @@ def parse_result(soup: BeautifulSoup) -> dict:
         if m:
             odds_cname = m.group(1)
             break
-    return {"place_payouts": payouts, "scratched": scratched, "top3": top3, "odds_cname": odds_cname}
+    return {"place_payouts": payouts, "scratched": scratched, "top3": top3, "places": places, "odds_cname": odds_cname}

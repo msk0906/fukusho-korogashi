@@ -21,6 +21,7 @@ const races = [
   race("D3", "テスト記念", "G1", "中山", 11, at(3, 15, 40), at(3, 15, 0), { post_time_confirmed: false, course: "芝2000m" }),
   race("R1", "見本賞", "G3", "東京", 11, N + 0.5 * H, N - 0.5 * H),
   race("R2", "見本カップ", "G2", "中山", 11, N + 0.7 * H, N - 0.5 * H),
+  race("R3", "おためしハンデキャップ", "G3", "阪神", 11, N + 0.6 * H, N - 0.5 * H),
   race("P4", "未記録カップ", "G3", "東京", 11, N - 26 * H, N - 27 * H),
   race("P1", "練習ステークス", "G2", "京都", 11, N - 3 * 86400e3, N - 3 * 86400e3 - 0.7 * H),
   race("P2", "おためし記念", "G3", "東京", 11, N - 10 * 86400e3, N - 10 * 86400e3 - 0.7 * H),
@@ -38,6 +39,7 @@ const horses = (rid, numbered) => NAMES.map((n, i) => ({
   win_odds: numbered ? WIN[i] : null, place_odds_min: numbered ? PMIN[i] : null, place_odds_max: numbered ? PMAX[i] : null,
   scratched: false,
 }));
+const placesOf = (order) => Object.fromEntries(order.map((n, i) => [String(n), i + 1]));
 const top3 = (a, b, c) => [a, b, c].map((n, i) => ({
   place: i + 1, number: n, waku: n, horse_name: NAMES[n - 1], sex_age: SEX[n - 1], jockey: `騎手${"ABCDEFGH"[n - 1]}`,
   popularity: i * 2 + 1, win_odds: WIN[n - 1], place_payout: [180, 320, 250][i],
@@ -56,6 +58,8 @@ const T = {
     { race_id: "R1", user_id: BRO, horse_number: 1, reason: "コース実績あり" },
     { race_id: "R2", user_id: ME, horse_number: 5, reason: "馬場が合う" },
     { race_id: "R2", user_id: BRO, horse_number: 5, reason: "枠が良い" },
+    { race_id: "R3", user_id: ME, horse_number: 7, reason: "末脚が鋭い", confident: true },
+    { race_id: "R3", user_id: BRO, horse_number: null, reason: "荒れそうなので見送り" },
     { race_id: "P4", user_id: ME, horse_number: 6, reason: "調子が良い" },
     { race_id: "P4", user_id: BRO, horse_number: 6, reason: "騎手が得意" },
     { race_id: "P1", user_id: ME, horse_number: 3, reason: "人気でも複勝なら堅い", confident: true },
@@ -71,15 +75,15 @@ const T = {
   ],
   app_settings: { id: 1, initial_amount: 10000, goal_amount: 100000 },
   results: [
-    { race_id: "P1", top3: top3(5, 3, 1), place_payouts: { 5: 180, 3: 320, 1: 250 }, scratched: [] },
-    { race_id: "P4", top3: top3(1, 2, 3), place_payouts: { 1: 180, 2: 320, 3: 250 }, scratched: [] },
-    { race_id: "P2", top3: top3(1, 7, 4), place_payouts: { 1: 180, 7: 320, 4: 250 }, scratched: [] },
-    { race_id: "P3", top3: top3(4, 6, 2), place_payouts: { 4: 180, 6: 320, 2: 250 }, scratched: [] },
+    { race_id: "P1", places: placesOf([5, 3, 1, 8, 2, 6, 4, 7]), top3: top3(5, 3, 1), place_payouts: { 5: 180, 3: 320, 1: 250 }, scratched: [] },
+    { race_id: "P4", places: placesOf([1, 2, 3, 5, 7, 6, 8, 4]), top3: top3(1, 2, 3), place_payouts: { 1: 180, 2: 320, 3: 250 }, scratched: [] },
+    { race_id: "P2", places: placesOf([1, 7, 4, 8, 6, 3, 5, 2]), top3: top3(1, 7, 4), place_payouts: { 1: 180, 7: 320, 4: 250 }, scratched: [] },
+    { race_id: "P3", places: placesOf([4, 6, 2, 5, 8, 7, 1, 3]), top3: top3(4, 6, 2), place_payouts: { 4: 180, 6: 320, 2: 250 }, scratched: [] },
   ],
   // おためし記念のハズレのあと、第2回挑戦を始めた例
   restarts: [{ id: 1, started_at: iso(N - 9 * 86400e3), initial_amount: 10000, reason: "bust", ended_amount: 0 }],
   bet_corrections: [], user_settings: [],
-  horses: [...horses("P4", true), ...horses("D1", true), ...horses("D2", true), ...horses("D3", false), ...horses("R1", true), ...horses("R2", true)],
+  horses: [...horses("P4", true), ...horses("D1", true), ...horses("D2", true), ...horses("D3", false), ...horses("R1", true), ...horses("R2", true), ...horses("R3", true), ...horses("P3", true)],
 };
 const RPC = {
   submission_status: () => races.flatMap((r) => T.players.map((p) => ({
@@ -89,16 +93,17 @@ const RPC = {
   all_decisions: () => [
     { race_id: "P4", revealed: true, decision: "match", horse_number: 6, note: "" },
     { race_id: "R2", revealed: true, decision: "match", horse_number: 5, note: "" },
+    { race_id: "R3", revealed: true, decision: "skip", horse_number: null, note: "「今回は見送る」を選んだ人がいるため見送り（資金は持ち越し）" },
     { race_id: "R1", revealed: true, decision: "match", horse_number: 1, note: "" },
     { race_id: "P1", revealed: true, decision: "match", horse_number: 3, note: "" },
     { race_id: "P2", revealed: true, decision: "match", horse_number: 2, note: "" },
-    { race_id: "P3", revealed: true, decision: "skip", horse_number: null, note: "指名が一致しませんでした（見送り）" },
+    { race_id: "P3", revealed: true, decision: "skip", horse_number: null, note: "指名が違うため見送り（1番と4番）（資金は持ち越し）" },
   ],
   // 本番の fund_state と同じ考え方：いちばん新しい再挑戦の後のレースだけで転がし中の金額を出す
   fund_state: () => {
     const last = T.restarts[T.restarts.length - 1];
     let rolling = last ? last.initial_amount : T.app_settings.initial_amount, savings = 0, purchases = 0, hits = 0;
-    for (const b of [...T.bet_settlements].sort((a, c) => Date.parse(a.post_time) - Date.parse(c.post_time))) {
+    for (const b of T.bet_settlements.filter((x) => x.status === "purchased" && x.outcome !== "pending").sort((a, c) => Date.parse(a.post_time) - Date.parse(c.post_time))) {
       purchases += 1; savings += b.fraction || 0;
       if (b.outcome === "hit") hits += 1;
       if (last && Date.parse(b.post_time) <= Date.parse(last.started_at)) continue;
@@ -113,7 +118,16 @@ const RPC = {
   },
   request_late_bet: (a) => { T.bet_corrections.push({ race_id: a.r, amount: a.p_amount, requested_by: ME }); return "ok"; },
   resolve_late_bet: (a) => { T.bet_corrections = T.bet_corrections.filter((c) => c.race_id !== a.r); return "ok"; },
-  mark_not_purchased: (a) => { T.bet_corrections.push({ race_id: a.r, amount: 0, requested_by: ME }); return "ok"; },
+  mark_not_purchased: (a) => {
+    if (T.results.some((x) => x.race_id === a.r)) T.bet_corrections.push({ race_id: a.r, amount: 0, requested_by: ME });
+    else T.bet_settlements.push({ race_id: a.r, status: "not_purchased", outcome: "not_purchased", horse_number: null, post_time: races.find((r) => r.id === a.r).post_time, recorded_by: ME, recorded_at: new Date().toISOString() });
+    return "ok";
+  },
+  confirm_purchase: (a) => {
+    const r = races.find((x) => x.id === a.r), d = RPC.all_decisions().find((x) => x.race_id === a.r);
+    T.bet_settlements.push({ race_id: a.r, status: "purchased", outcome: "pending", actual_amount: a.p_actual, planned_amount: a.p_actual, fraction: 0, horse_number: d.horse_number, post_time: r.post_time, recorded_by: ME, recorded_at: new Date().toISOString(), payout: null });
+    return "ok";
+  },
   purchase_preview: (a) => a?.r === "P4" ? [{ ok: false, horse_number: 6, message: "結果が出ているため、購入した場合は事後入力してください（相手の確認が必要です）" }] : a?.r === "R2" ? [{ ok: false, horse_number: 5, message: "先に「見本賞」の購入を記録してください" }] : [{ ok: true, horse_number: 1, planned: 18000, fraction: 0 }],
 };
 const DEMO_MSG = "検証用の画面なので、この操作は保存されません";

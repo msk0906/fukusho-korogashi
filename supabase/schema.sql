@@ -124,6 +124,8 @@ create table if not exists public.results (
 );
 -- 3着以内の馬（着順・馬番・枠番・馬名・騎手・人気・単勝オッズ・複勝の払戻金）
 alter table public.results add column if not exists top3 jsonb;
+-- 全馬の着順（例 {"7":5,"3":1}）。結果タブで「何着だったか」を出すのに使う
+alter table public.results add column if not exists places jsonb;
 
 -- ---------------------------------------------------------------------
 -- 2. 締め切りの自動計算

@@ -1,6 +1,6 @@
 // 複勝ころがし 画面の動き
 // index.html?demo で開くと検証用（デモ）。本番のデータベースにはつながらず、demo.js の見本データを使う
-const DEMO = new URLSearchParams(location.search).has("demo");
+const DEMO = new URLSearchParams(location.search).has("demo") || window.FORCE_DEMO === true;
 const { createClient } = DEMO
   ? await import("./demo.js")
   : await import("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm");
@@ -23,7 +23,7 @@ if (DEMO) {
   throw new Error("config missing");
 }
 const sb = createClient(cfg.SUPABASE_URL, cfg.SUPABASE_KEY);
-const fx = await import("./fx.js?v=20261205a");
+const fx = await import("./fx.js?v=20261205c");
 
 // ---------- 状態 ----------
 const S = {
@@ -99,7 +99,21 @@ const betOf = (id) => D().bets.find((b) => b.race_id === id);
 const picksOf = (id) => D().picks.filter((p) => p.race_id === id);
 const statusOf = (id) => D().status.filter((s) => s.race_id === id);
 const horsesOf = (id) => D().horses.filter((h) => h.race_id === id).sort((a, b) => (a.number ?? 99) - (b.number ?? 99));
+// 馬番の札（枠の色の四角に馬番、横に馬名）
+function wakuOfRace(id, n) {
+  const h = horsesOf(id).find((x) => x.number === n);
+  if (h?.waku) return h.waku;
+  const t3 = D().results?.find((x) => x.race_id === id)?.top3?.find((x) => x.number === n);
+  if (t3?.waku) return t3.waku;
+  const field = horsesOf(id).filter((x) => x.number != null).length;
+  return field ? wakuOf(n, field) : null;
+}
+const horseChip = (id, n) => {
+  const w = wakuOfRace(id, n);
+  return `<span class="hchip"><span class="no ${w ? `w${w}` : "none"}">${n}</span>${esc(horseName(id, n))}</span>`;
+};
 const horseName = (id, n) => horsesOf(id).find((h) => h.number === n)?.horse_name
+  ?? D().betHorses?.find((h) => h.race_id === id && h.number === n)?.horse_name
   ?? D().results?.find((x) => x.race_id === id)?.top3?.find((h) => h.number === n)?.horse_name ?? "";
 // グレードのバッジ（GⅠは青、GⅡは赤、GⅢは緑。障害は「J・GⅠ」など）
 function gradeBadge(grade) {
@@ -200,14 +214,14 @@ async function loadAll() {
     q(sb.from("bet_settlements").select("*")),
     q(sb.rpc("fund_state")),
     q(sb.from("app_settings").select("*").single()),
-    q(sb.from("results").select("race_id,top3,place_payouts,scratched")),
+    q(sb.from("results").select("*")),   // places（全馬の着順）の列がまだなくても読めるように * で読む
     // 再挑戦の記録（SQLを実行する前でも動くように、読めなければ空にする）
     sb.from("restarts").select("*").then((r) => (r.error ? [] : r.data || []), () => []),
     // 事後入力の確認待ち・利用者ごとの設定（SQLを実行する前は使えないので null）
     sb.from("bet_corrections").select("*").then((r) => (r.error ? null : r.data || []), () => null),
     sb.from("user_settings").select("*").eq("user_id", user.id).then((r) => (r.error ? null : r.data || []), () => null),
   ]);
-  const recentIds = races.filter((r) => t(r.post_time) > now() - 4 * 86400e3).map((r) => r.id);
+  const recentIds = races.filter((r) => t(r.post_time) > now() - 15 * 86400e3).map((r) => r.id);
   const horses = recentIds.length ? await q(sb.from("horses").select("*").in("race_id", recentIds)) : [];
   // 購入した馬の名前（転がしの記録に使う。古いレースの分も読む。1回の件数に上限があるので分けて読む）
   const betIds = bets.filter((b) => b.status === "purchased").map((b) => b.race_id);
@@ -300,7 +314,7 @@ async function start() {
   who.innerHTML = `<button class="name" data-act="rename" title="設定">${esc(me.display_name)}</button>`;
   if (me.name_set === false) return showNameSetup(false);   // 初回ログイン：表示名を決める
   tabs.hidden = false;
-  if (!S.tab) S.tab = ["pick", "reveal", "record"].includes(D().my.start_tab) ? D().my.start_tab : defaultTab();
+  if (!S.tab) S.tab = ["pick", "reveal", "result", "record"].includes(D().my.start_tab) ? D().my.start_tab : defaultTab();
   S.fxShown.clear();
   render();
 }
@@ -317,7 +331,7 @@ function showSettings(msg = "") {
       <div class="set"><div>表示名<small>${esc(me?.display_name)}</small></div><button data-act="editname">変更</button></div>
       ${sw("effects", "全画面の演出", "意見一致・的中・ハズレなど")}
       ${sw("season", "季節の飾り", "ヘッダーの雪など")}
-      <div class="set"><div>最初に開く画面</div><select id="starttab" data-act="starttab" aria-label="最初に開く画面" ${off}>${[["auto", "おまかせ"], ["pick", "指名"], ["reveal", "発表"], ["record", "記録"]].map(([k, l]) => `<option value="${k}" ${my.start_tab === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+      <div class="set"><div>最初に開く画面</div><select id="starttab" data-act="starttab" aria-label="最初に開く画面" ${off}>${[["auto", "おまかせ"], ["pick", "指名"], ["reveal", "発表"], ["result", "結果"], ["record", "記録"]].map(([k, l]) => `<option value="${k}" ${my.start_tab === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
       <div class="set"><div>この端末からログアウト</div><button class="danger" data-act="logout">ログアウト</button></div>
       <p class="error" id="serr">${esc(msg)}</p>
       <button data-act="closeset" style="width:100%">閉じる</button>
@@ -382,11 +396,12 @@ function showNotPlayer() {
 
 function defaultTab() {
   const open = openRaces();
-  if ((D().corrections || []).some((c) => c.requested_by !== D().uid)) return "reveal";
+  if ((D().corrections || []).some((c) => c.requested_by !== D().uid)) return "result";
   if (open.some((r) => decisionOf(r.id)?.decision !== "excluded" && !picksOf(r.id).some((p) => p.user_id === D().uid))) return "pick";
-  if (revealRaces().some(needsAction)) return "reveal";
+  if (resultRaces().some(needsAction)) return "result";
   if (open.length) return "pick";
   if (revealRaces().length) return "reveal";
+  if (resultRaces().length) return "result";
   return "record";
 }
 
@@ -409,6 +424,7 @@ function render() {
   g1Badge.textContent = g1.length ? `本日GⅠ ${g1.map((r) => shortName(r.name)).join("・")}` : "";
   if (S.tab === "pick") app.innerHTML = renderPick();
   else if (S.tab === "reveal") { app.innerHTML = renderReveal(); fillPreviews(); }
+  else if (S.tab === "result") { app.innerHTML = renderResult(); fillPreviews(); }
   else app.innerHTML = renderRecord();
   tick();
   maybeFx();
@@ -422,23 +438,14 @@ function maybeFx() {
   const f = D().fund, goal = D().settings.goal_amount, total = f.rolling + f.savings;
   const chs = D().timeline.challenges, ch = chs[chs.length - 1];
   const settled = D().bets.filter((b) => b.status === "purchased" && ["hit", "miss", "refund"].includes(b.outcome)).sort(byPost);
-  const latest = S.tab === "record" ? settled[settled.length - 1] : null;
-  const done = settled.filter((b) => !S.fxShown.has(`res:${b.race_id}`)
-    && ((t(b.post_time) > now() - 3 * 86400e3 && !fx.seen(`res:${b.race_id}`))
-      || (b === latest && t(b.post_time) > now() - 7 * 86400e3)));
+  // レース結果の演出は「結果」タブを開いたときだけ（まだ見ていないもの）
+  const done = S.tab !== "result" ? [] : settled.filter((b) => !S.fxShown.has(`res:${b.race_id}`)
+    && t(b.post_time) > now() - 3 * 86400e3 && !fx.seen(`res:${b.race_id}`));
   if (done.length) {
-    const b = done[0], r = D().races.find((x) => x.id === b.race_id);
+    const b = done[0];
     fx.markSeen(`res:${b.race_id}`);
     S.fxShown.add(`res:${b.race_id}`);
-    const info = { title: esc(shortName(r?.name ?? "")), number: b.horse_number, horse: esc(horseName(b.race_id, b.horse_number)) };
-    if (b.outcome === "miss") return fx.playMiss(info, maybeFx);
-    if (b.outcome === "refund") return fx.playRefund({ ...info, amount: b.payout ?? b.actual_amount }, maybeFx);
-    const res = (D().results || []).find((x) => x.race_id === b.race_id);
-    const top = res?.top3?.find((h) => h.number === b.horse_number);
-    const per100 = res?.place_payouts?.[b.horse_number] ?? top?.place_payout;
-    const odds = per100 ? per100 / 100 : b.actual_amount ? b.payout / b.actual_amount : null;
-    return fx.playHit({ ...info, rank: top?.place ?? null, odds, stake: b.actual_amount, payout: b.payout,
-                        koro: D().streak.at[b.race_id] || 0 }, maybeFx);
+    return playResult(b, maybeFx);
   }
   const goalKey = `goal:${chs.length}:${goal}`;
   if (f.purchases > 0 && total >= goal && !S.fxShown.has(goalKey) && (S.tab === "record" || !fx.seen(goalKey))) {
@@ -451,18 +458,44 @@ function maybeFx() {
                          days: Math.max(1, Math.ceil((now() - from) / 86400e3)) }, maybeFx);
   }
 }
+// レース結果の演出（的中・ハズレ・返還）
+function playResult(b, done) {
+  const r = D().races.find((x) => x.id === b.race_id);
+  const info = { title: esc(shortName(r?.name ?? "")), number: b.horse_number, horse: esc(horseName(b.race_id, b.horse_number)) };
+  if (b.outcome === "miss") return fx.playMiss(info, done);
+  if (b.outcome === "refund") return fx.playRefund({ ...info, amount: b.payout ?? b.actual_amount }, done);
+  const res = (D().results || []).find((x) => x.race_id === b.race_id);
+  const top = res?.top3?.find((h) => h.number === b.horse_number);
+  const per100 = res?.place_payouts?.[b.horse_number] ?? top?.place_payout;
+  const odds = per100 ? per100 / 100 : b.actual_amount ? b.payout / b.actual_amount : null;
+  return fx.playHit({ ...info, rank: top?.place ?? null, odds, stake: b.actual_amount, payout: b.payout,
+                      koro: D().streak.at[b.race_id] || 0 }, done);
+}
 // 「結果発表」ボタンで流す演出：意見一致／割れた（演出がオフ、または該当しないときは何も流さない）
+//  一致 → 炎の演出、それ以外（割れた・見送る・未提出・取消）→ 二人の指名と理由を出す
 function playAnnounce(r, done) {
   if (!D().my.effects) return done();
-  const d = decisionOf(r.id);
-  const title = esc(shortName(r.name));
-  if (d.decision === "match") {
-    return fx.playMatch({ title, number: d.horse_number, horse: esc(horseName(r.id, d.horse_number) || "") }, done);
+  try {
+    const d = decisionOf(r.id);
+    const title = esc(shortName(r.name));
+    if (d.decision === "match") {
+      return fx.playMatch({ title, number: d.horse_number, horse: esc(horseName(r.id, d.horse_number) || "") }, done);
+    }
+    const lines = ROLES.map((role) => {
+      const p = player(role);
+      if (!p) return "";
+      const pk = picksOf(r.id).find((x) => x.user_id === p.user_id);
+      const head = !pk ? "未提出" : pk.horse_number == null ? "今回は見送る" : `${horseChip(r.id, pk.horse_number)}${pk.confident ? CONF_TAG : ""}`;
+      return `<div class="fx-pk">${esc(p.display_name)}：${head}</div>`;
+    }).join("");
+    const nums = picksOf(r.id).map((p) => p.horse_number);
+    const split = nums.length === 2 && nums.every((n) => n != null) && nums[0] !== nums[1];
+    const note = String(d.note ?? "").replace(/^指名が違うため見送り（[^）]*）/, "").replace(/（資金は持ち越し）$/, "");
+    return fx.playSplit({ title, lines, head: split ? "意見が割れた…" : "今回は見送り", note: `${note ? `${esc(note)}<br>` : ""}資金は持ち越し` }, done);
+  } catch (e) {
+    console.error(e);
+    done();
   }
-  // 二人とも馬を選んで、別々だったときだけ
-  const nums = picksOf(r.id).map((p) => p.horse_number);
-  if (nums.length === 2 && nums.every((n) => n != null) && nums[0] !== nums[1]) return fx.playSplit({ title }, done);
-  done();
 }
 if (DEMO) window.__fx = fx;   // 検証用：演出をその場で再生できるように
 
@@ -493,7 +526,7 @@ function renderPick() {
   const open = openRaces();
   if (!open.length) {
     return `${refreshBar()}<section class="card"><p>いま指名できるレースはありません。</p>
-      <p class="muted">週末の重賞は金曜の夜に自動で登録されます。結果は「発表」「記録」で見られます。</p></section>`;
+      <p class="muted">週末の重賞は金曜の夜に自動で登録されます。結果は「結果」「記録」で見られます。</p></section>`;
   }
   // 日にち → 競馬場 → レース の順に選ぶ
   const dates = [...new Set(open.map((x) => x.race_date))];
@@ -606,9 +639,11 @@ function revealRaces() {
   return D().races.filter((r) => {
     const d = decisionOf(r.id);
     const b = betOf(r.id);
-    // 今日以降のレースと、まだやること（購入・結果待ち）があるレースだけ。終わったレースは「記録」へ
-    return d?.revealed && (r.race_date >= todayJst() || needsAction(r) || (b && b.outcome === "pending"));
-  }).sort((a, b) => (needsAction(b) - needsAction(a)) || (needsAction(a) ? byPost(a, b) : byPost(b, a)));  // やることがあるレースを上に（発走順）、あとは新しい順
+    // まだ「結果発表」を押していないレースと、見送りになったレース（発走まで）。一致したレースは公開後「結果」へ、終わったレースは「記録」へ
+    if (!d?.revealed) return false;
+    if (!announced(r.id)) return r.race_date >= todayJst() || t(r.post_time) > now() - 86400e3;
+    return d.decision !== "match" && t(r.post_time) > now();
+  }).sort((a, b) => byPost(a, b));
 }
 
 // 「結果発表」を押したか（スマホごとに覚える）。結果が出たレースは押さなくても見られる
@@ -629,12 +664,11 @@ function renderReveal() {
   const list = revealRaces(), wait = waitingRaces();
   if (!list.length && !wait.length) {
     return `<section class="card"><p>発表中のレースはありません。</p>
-      <p class="muted">指名できるようになったレースがここに出ます。締め切り（15時）のあと「結果発表」を押すと、二人の指名と理由が表示されます。</p></section>`;
+      <p class="muted">指名できるようになったレースがここに出ます。締め切り（15時）のあと「結果発表」を押すと、二人の指名と理由が表示されます。一致したレースは「結果」に移ります。</p></section>`;
   }
   const opened = list.filter((r) => announced(r.id));
   const closed = list.filter((r) => !announced(r.id)).sort(byPost);
-  return unrecordedNotice(opened) + correctionNotice() + sameDayNotice(opened)
-    + closed.map(renderAnnounceCard).join("") + opened.map(renderRevealCard).join("") + wait.sort(byPost).map(renderWaitCard).join("");
+  return closed.map(renderAnnounceCard).join("") + opened.map(renderRevealCard).join("") + wait.sort(byPost).map(renderWaitCard).join("");
 }
 
 // 二人の提出状況（中身は出さない）
@@ -642,8 +676,9 @@ function submitRows(r) {
   return `<div class="subrows">${ROLES.map((role) => {
     const p = player(role);
     if (!p) return "";
-    const done = statusOf(r.id).find((x) => x.role === role)?.submitted;
-    return `<div><span>${esc(p.display_name)}</span><span class="${done ? "ok" : "muted"}">${done ? "🔒 提出済み" : "まだ"}</span></div>`;
+    const s = statusOf(r.id).find((x) => x.role === role), done = s?.submitted;
+    const hot = done && (p.user_id === D().uid ? picksOf(r.id).find((x) => x.user_id === p.user_id)?.confident : s.confident);
+    return `<div><span>${esc(p.display_name)}${hot ? CONF_TAG : ""}</span>${done ? `<span class="ok">🔒 提出済み</span>` : `<span class="muted">まだ</span>`}</div>`;
   }).join("")}</div>`;
 }
 const raceHead = (r) => `<h2>${raceTitle(r)} ${stTag(r)}</h2>
@@ -726,8 +761,8 @@ function pickLines(r) {
     let head;
     if (!pk) head = "未提出";
     else if (pk.horse_number == null) head = "今回は見送る";
-    else head = `${pk.horse_number}番 ${esc(horseName(r.id, pk.horse_number))}${pk.confident ? CONF_TAG : ""}`;
-    return `<div class="pick"><b>${esc(p.display_name)}：${head}</b>${pk?.reason ? `<span class="muted">${esc(pk.reason)}</span>` : ""}</div>`;
+    else head = `${horseChip(r.id, pk.horse_number)}${pk.confident ? CONF_TAG : ""}`;
+    return `<div class="pick"><b class="pick-h">${esc(p.display_name)}：${head}</b>${pk?.reason ? `<span class="muted">${esc(pk.reason)}</span>` : ""}</div>`;
   }).join("");
 }
 
@@ -747,9 +782,9 @@ function renderRevealCard(r) {
 }
 
 async function fillPreviews() {
-  for (const r of revealRaces().filter((x) => announced(x.id))) {
-    const el = document.getElementById(`pv-${r.id}`);
-    if (!el) continue;
+  for (const el of [...app.querySelectorAll('[id^="pv-"]')]) {
+    const r = D().races.find((x) => x.id === el.id.slice(3));
+    if (!r) continue;
     try {
       const [p] = await q(sb.rpc("purchase_preview", { r: r.id }));
       if (!p.ok) {
@@ -767,14 +802,14 @@ async function fillPreviews() {
       el.innerHTML = `
         <b>購入：${p.horse_number}番の複勝に${yen(p.planned)}</b>
         ${p.fraction ? `<br>端数 ${yen(p.fraction)} は貯金へ` : ""}
-        <p class="muted">馬券を買ったら「購入完了」を押してください。</p>
+        <p class="muted">馬券を買ったら「買った」を押してください。</p>
         <label class="field">実際に買った金額（100円単位）
           <input type="number" id="amt-${r.id}" value="${p.planned}" step="100" min="100" max="${p.planned}">
         </label>
         ${late}
         <p class="error" id="berr-${r.id}"></p>
         <div class="row">
-          <button class="primary" data-act="buy" data-id="${r.id}">購入完了</button>
+          <button class="primary" data-act="buy" data-id="${r.id}">買った</button>
           <button data-act="nobuy" data-id="${r.id}">買わなかった</button>
         </div>`;
     } catch (e) {
@@ -822,6 +857,14 @@ function betBlock(r, b) {
 // ---------- 記録画面の追加機能 ----------
 const resultOf = (id) => (D().results || []).find((x) => x.race_id === id && x.top3?.length);
 const placeOf = (id, n) => resultOf(id)?.top3?.find((h) => h.number === n)?.place ?? null;
+// 何着だったか（4着以下も。取消・除外は「取消」）
+function finishOf(id, n) {
+  const res = resultOf(id);
+  if (!res || n == null) return null;
+  if ((res.scratched || []).includes(n)) return { label: "取消", top: false };
+  const p = placeOf(id, n) ?? res.places?.[String(n)] ?? null;
+  return p ? { label: `${p}着`, top: p <= 3, place: p } : { label: "4着以下", top: false };
+}
 const pickOf = (raceId, userId) => D().picks.find((p) => p.race_id === raceId && p.user_id === userId);
 const revealedRaces = () => D().races.filter((r) => decisionOf(r.id)?.revealed && decisionOf(r.id)?.decision !== "excluded" && announced(r.id))
   .sort((a, b) => t(a.post_time) - t(b.post_time));
@@ -969,7 +1012,75 @@ function challengesCard(f, pendingRace) {
     </section>`;
 }
 
-// ---------- 3. 記録画面 ----------
+// ---------- 3. 結果画面 ----------
+// 公開済みのレース（直近14日）。結果が出たもの・結果待ちのもの
+//  一致したレース（買わなかったものは除く）。直近14日と、まだやること（購入・確認・結果待ち）があるもの
+function resultRaces() {
+  return D().races.filter((r) => decisionOf(r.id)?.decision === "match" && announced(r.id)
+    && betOf(r.id)?.status !== "not_purchased"
+    && (t(r.post_time) > now() - 14 * 86400e3 || needsAction(r) || waitingFix(r.id)));
+}
+function renderResult() {
+  const list = resultRaces().sort((a, b) => (needsAction(b) - needsAction(a)) || byPost(b, a));   // やることがあるレースを上に
+  const top = unrecordedNotice(list) + correctionNotice() + sameDayNotice(list);
+  if (!list.length) {
+    return `${top}<section class="card"><p>一致したレースはまだありません。</p>
+      <p class="muted">「発表」で二人の指名が一致したレースが、ここに移ります。馬券を買ったら「買った」を押してください。レースが終わると結果が自動で入り、的中・ハズレの演出が流れます。直近2週間より前のレースは「記録」で見られます。</p></section>`;
+  }
+  let lastDate = "";
+  return top + list.map((r) => {
+    const head = r.race_date !== lastDate ? `<div class="daylbl">${dayLabel(r.race_date)}</div>` : "";
+    lastDate = r.race_date;
+    return head + resultCard(r);
+  }).join("");
+}
+function resultCard(r) {
+  const d = decisionOf(r.id), b = betOf(r.id), res = resultOf(r.id);
+  const bought = b?.status === "purchased";
+  let badge, sub;
+  if (bought && b.outcome === "hit") badge = `<span class="badge gold">🎯 的中 ${D().streak.at[r.id] || ""}コロ</span>`;
+  else if (bought && b.outcome === "miss") badge = `<span class="badge ng">ハズレ</span>`;
+  else if (bought && b.outcome === "refund") badge = `<span class="badge">返還</span>`;
+  else if (bought) badge = `<span class="badge info">結果待ち</span>`;
+  else if (waitingFix(r.id)) badge = `<span class="badge warn">相手の確認待ち</span>`;
+  else badge = `<span class="badge warn">購入待ち</span>`;
+  sub = bought && b.outcome !== "pending"
+    ? `${horseChip(r.id, b.horse_number)} の複勝 ${yen(b.actual_amount)} → <b>${yen(b.payout)}</b>`
+    : `${horseChip(r.id, d.horse_number)} で一致`;
+  // 購入の操作：買う前は金額と「買った／買わなかった」、買ったあとは結果待ち（取り消し・手入力）
+  const fix = waitingFix(r.id);
+  const buyBox = fix ? "" : !b ? `<div class="box ok" id="pv-${r.id}">購入金額を計算中…</div>`
+    : bought && b.outcome === "pending" ? betBlock(r, b) : "";
+  const lines = ROLES.map((role) => {
+    const p = player(role);
+    if (!p) return "";
+    const pk = pickOf(r.id, p.user_id), n = pk?.horse_number;
+    const fin = res ? finishOf(r.id, n) : null, pl = fin?.top ? fin.place : null;
+    let mark = "";
+    if (res) mark = n == null ? "－" : `${fin.label}${fin.top ? " ◎" : ""}`;
+    if (res && d.decision !== "match" && n != null && pl) {
+      const other = ROLES.map(player).find((x) => x && x.user_id !== p.user_id);
+      const on = other && pickOf(r.id, other.user_id)?.horse_number;
+      const op = on != null ? placeOf(r.id, on) : null;
+      if (!op || pl < op) mark += " 勝ち！";
+    }
+    const head = !pk ? "未提出" : n == null ? "見送る" : `${horseChip(r.id, n)}${pk.confident ? CONF_TAG : ""}`;
+    return `<div class="pk ${pl ? "in" : ""}"><span class="pick-h">${esc(p.display_name)}：${head}</span><span class="pk-m">${mark}</span></div>`;
+  }).join("");
+  const replay = bought && ["hit", "miss", "refund"].includes(b.outcome)
+    ? `<button class="replay" data-act="replay" data-id="${r.id}">▶ 結果の演出をもう一度見る</button>` : "";
+  return `<section class="card" id="res-${r.id}">
+    <h2>${raceTitle(r)} ${badge}</h2>
+    <div class="muted">${esc(r.venue)}${r.race_no}R ・ 発走 ${hm(r.post_time)}</div>
+    <div class="res-sub">${sub}</div>
+    ${top3Block(r.id)}
+    <div class="pks">${lines}</div>
+    ${buyBox}
+    ${replay}
+  </section>`;
+}
+
+// ---------- 4. 記録画面 ----------
 // 転がしの記録（購入したレースだけ。挑戦ごと、新しい順）
 function ledgerCard() {
   const { ledger, challenges, streak } = D().timeline;
@@ -1240,9 +1351,15 @@ document.addEventListener("click", async (e) => {
       if (!r) return;
       fx.markSeen(`ann:${id}`);
       return playAnnounce(r, () => {
+        if (decisionOf(id)?.decision === "match") { S.tab = "result"; S.fxShown.clear(); }
         render();
-        document.getElementById(`card-${id}`)?.scrollIntoView({ block: "start", behavior: "smooth" });
+        document.getElementById(S.tab === "result" ? `res-${id}` : `card-${id}`)?.scrollIntoView({ block: "start", behavior: "smooth" });
       });
+    }
+    case "replay": {
+      const bb = betOf(id);
+      if (bb) playResult(bb, () => {});
+      return;
     }
     case "gopick": {
       const r = D().races.find((x) => x.id === id);

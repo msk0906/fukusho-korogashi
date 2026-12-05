@@ -144,15 +144,18 @@ export function playMatch({ title, number, horse }, onClose) {
   setTimeout(close, 7000);
 }
 
-// 意見が割れたとき（控えめ）
-export function playSplit({ title }, onClose) {
+// 一致しなかったとき（意見が割れた・見送る・未提出）：二人の指名と理由。title・lines・note はエスケープ済み
+export function playSplit({ title, lines = "", head = "意見が割れた…", note = "今回は見送り" }, onClose) {
   const { ov, close } = overlay(onClose);
   ov.classList.add("light");
-  ov.innerHTML = `<div class="fx-panel fx-split" data-fx-close>
+  ov.innerHTML = `<div class="fx-panel fx-split" role="dialog" aria-label="${head}" data-fx-close>
       <div class="fx-race">${title}</div>
-      <div class="fx-slide">意見が割れた…今回は見送り</div>
+      <div class="fx-pks">${lines}</div>
+      <div class="fx-stamp fx-split-big" style="animation-delay:.3s">${head}</div>
+      <div class="fx-slide" style="animation-delay:.6s">${note}</div>
+      <div class="fx-tap">画面を押すと閉じます</div>
     </div>`;
-  setTimeout(close, 2600);
+  setTimeout(close, 6000);
 }
 
 // ---------- 6. 目標達成（複数頭が競り合い、二人の馬が雪玉と1着でゴール） ----------
