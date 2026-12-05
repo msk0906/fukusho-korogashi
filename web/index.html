@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <title>複勝ころがし</title>
-  <link rel="stylesheet" href="style.css?v=20261205c">
+  <link rel="stylesheet" href="style.css?v=20261205d">
 </head>
 <body>
   <header class="top">
@@ -24,7 +24,6 @@
   <nav id="tabs" class="tabs" hidden>
     <button data-tab="pick">指名</button>
     <button data-tab="reveal">発表</button>
-    <button data-tab="result">結果</button>
     <button data-tab="record">記録</button>
   </nav>
 
@@ -48,8 +47,8 @@
           <li><span class="when">木〜土曜</span>出馬表（騎手・性齢）と枠順（馬番）が自動で入ります</li>
           <li><span class="when">締め切りまで</span><b>二人がそれぞれ指名を提出</b></li>
           <li><span class="when">締め切りの時刻</span>「発表」で「結果発表」を押すと、二人の指名と理由が公開</li>
-          <li><span class="when">一致したら</span>「結果」に移ります。<b>弟が馬券を買って「買った」</b></li>
-          <li><span class="when">レース後</span>結果が自動で入り、資金が更新されます。「結果」で的中・ハズレの演出と、二人の指名が何着だったかが見られます</li>
+          <li><span class="when">一致したら</span>同じ「発表」のカードで購入金額が出ます。<b>弟が馬券を買って「買った」</b></li>
+          <li><span class="when">レース後</span>結果が自動で入り、資金が更新されます。「発表」で的中・ハズレの演出と、二人の指名が何着だったかが見られます</li>
         </ol>
       </div>
 
@@ -86,7 +85,7 @@
         </ol>
         <p class="hnote">オレンジの枠は「ここを押す」の目印です（画面は見本です）。</p>
         <ul class="tips">
-          <li>締め切りまでは何度でも変更できます</li>
+          <li>締め切りまでは何度でも変更できます。提出したあとは「変更する」を押すと、馬・理由・自信あり！を選び直したり「今回は見送る」にしたりできます（やめるときは「変更をやめる」）</li>
           <li>相手の馬番は締め切りまで見えません（「提出済み／まだ」と「自信あり！」の👍だけ見えます）
             <div class="hpic" aria-hidden="true"><span class="badge hot">兄 提出済み 👍</span> <span class="badge">弟 まだ</span></div>
           </li>
@@ -107,7 +106,7 @@
 
       <div class="hcard">
         <h3>発表・購入（弟）</h3>
-        <p class="hnote" style="margin:0 0 6px">見送りになったレースは発走まで「発表」に残り、そのあと「記録」へ。一致したレースは「結果」に移り、そこで購入を記録します。</p>
+        <p class="hnote" style="margin:0 0 6px">「発表」では、1つのレースが1枚のカードのまま「発表待ち → 発表 → 購入 → 結果」と進みます。やることがあるレースはいちばん上の「今やること」に出ます。見送りになったレースは発走まで残り、そのあと「記録」へ。結果は直近2週間分が見られます。</p>
         <div class="hpic" aria-hidden="true">
           <div><b>兄：3番 ミホンクラウン</b> <span class="conf-tag">👍 自信あり！</span></div>
           <div><b>弟：3番 ミホンクラウン</b></div>
@@ -120,7 +119,8 @@
           <li>押し間違えたら「記録を取り消す」（結果が出る前だけ）</li>
           <li>購入はアプリの資金の範囲で。2レースに分けて買ったときは、発走順に入力します</li>
           <li>同じ日に2レース以上一致したら、発走が早い順に1レースずつ。先の結果が出てから次の金額が決まるので、間隔が短いと購入できないことがあります</li>
-          <li>結果が出たあとに購入を入力・訂正するときは「事後入力」。<b>相手が「確認した」を押すと確定</b>します。結果が出たあとの「買わなかった」も同じです（「記録」の行を開くか「結果」から）</li>
+          <li>結果が出たあとに購入を入力・訂正するときは「事後入力」。<b>相手が「確認した」を押すと確定</b>します。結果が出たあとの「買わなかった」も同じです（「記録」の行を開くか「発表」から）</li>
+          <li>タブの<b>赤い点</b>は「ここでやることがある」の印です（指名＝まだ指名していないレース、発表＝結果発表・購入・確認のどれか）</li>
         </ul>
       </div>
 
@@ -151,7 +151,7 @@
         <h3>困ったとき</h3>
         <ul class="tips">
           <li>最新のオッズは <a href="https://www.jra.go.jp/" target="_blank" rel="noopener">JRA公式サイト</a> で確認</li>
-          <li>結果が入らないときは「結果」画面の「手で入力する」</li>
+          <li>結果が入らないときは「発表」画面の「手で入力する」</li>
           <li>右上の自分の名前をタップすると「設定」（表示名・演出・季節の飾り・最初に開く画面・ログアウト）</li>
           <li>初期資金は「記録」画面の「変更」から（最初の購入の前だけ）。ハズレで0円になったとき（または「リタイアしてやり直す」）は、記録画面で初期資金を入れて次の挑戦を始められます</li>
         </ul>
@@ -162,6 +162,6 @@
   </div>
 
   <script src="config.js"></script>
-  <script type="module" src="app.js?v=20261205c"></script>
+  <script type="module" src="app.js?v=20261205d"></script>
 </body>
 </html>

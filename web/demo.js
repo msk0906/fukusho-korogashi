@@ -22,6 +22,7 @@ const races = [
   race("R1", "見本賞", "G3", "東京", 11, N + 0.5 * H, N - 0.5 * H),
   race("R2", "見本カップ", "G2", "中山", 11, N + 0.7 * H, N - 0.5 * H),
   race("R3", "おためしハンデキャップ", "G3", "阪神", 11, N + 0.6 * H, N - 0.5 * H),
+  race("W1", "結果待ちステークス", "G3", "京都", 11, N - 0.2 * H, N - 1.5 * H),
   race("P4", "未記録カップ", "G3", "東京", 11, N - 26 * H, N - 27 * H),
   race("P1", "練習ステークス", "G2", "京都", 11, N - 3 * 86400e3, N - 3 * 86400e3 - 0.7 * H),
   race("P2", "おためし記念", "G3", "東京", 11, N - 10 * 86400e3, N - 10 * 86400e3 - 0.7 * H),
@@ -54,6 +55,9 @@ const T = {
   races,
   picks: [
     { race_id: "D1", user_id: BRO, horse_number: 5, reason: "（デモ）相手の指名は締め切りまで見えません", confident: true },
+    { race_id: "D2", user_id: ME, horse_number: 3, reason: "（デモ）自分の指名は締め切り前でも確認できます", confident: true },
+    { race_id: "W1", user_id: ME, horse_number: 4, reason: "展開が向きそう" },
+    { race_id: "W1", user_id: BRO, horse_number: 4, reason: "前走が強かった" },
     { race_id: "R1", user_id: ME, horse_number: 1, reason: "前走の内容が良い", confident: true },
     { race_id: "R1", user_id: BRO, horse_number: 1, reason: "コース実績あり" },
     { race_id: "R2", user_id: ME, horse_number: 5, reason: "馬場が合う" },
@@ -70,6 +74,7 @@ const T = {
     { race_id: "P3", user_id: BRO, horse_number: 4, reason: "人気がなくても力はある" },
   ],
   bet_settlements: [
+    { race_id: "W1", status: "purchased", outcome: "pending", actual_amount: 12000, planned_amount: 12000, fraction: 0, horse_number: 4, post_time: races.find((r) => r.id === "W1").post_time, recorded_by: BRO, recorded_at: iso(N - 0.4 * H), payout: null },
     { race_id: "P2", status: "purchased", outcome: "miss", actual_amount: 10000, planned_amount: 10000, fraction: 0, horse_number: 2, post_time: races.find((r) => r.id === "P2").post_time, recorded_by: BRO, recorded_at: races.find((r) => r.id === "P2").post_time, payout: 0 },
     { race_id: "P1", status: "purchased", outcome: "hit", actual_amount: 10000, planned_amount: 10000, fraction: 0, horse_number: 3, post_time: races.find((r) => r.id === "P1").post_time, recorded_by: BRO, recorded_at: races.find((r) => r.id === "P1").post_time, payout: 32000 },
   ],
@@ -83,7 +88,7 @@ const T = {
   // おためし記念のハズレのあと、第2回挑戦を始めた例
   restarts: [{ id: 1, started_at: iso(N - 9 * 86400e3), initial_amount: 10000, reason: "bust", ended_amount: 0 }],
   bet_corrections: [], user_settings: [],
-  horses: [...horses("P4", true), ...horses("D1", true), ...horses("D2", true), ...horses("D3", false), ...horses("R1", true), ...horses("R2", true), ...horses("R3", true), ...horses("P3", true)],
+  horses: [...horses("P4", true), ...horses("D1", true), ...horses("D2", true), ...horses("D3", false), ...horses("R1", true), ...horses("R2", true), ...horses("R3", true), ...horses("P3", true), ...horses("W1", true)],
 };
 const RPC = {
   submission_status: () => races.flatMap((r) => T.players.map((p) => ({
@@ -91,6 +96,7 @@ const RPC = {
     confident: T.picks.some((k) => k.race_id === r.id && k.user_id === p.user_id && k.confident && k.horse_number != null),
   }))),
   all_decisions: () => [
+    { race_id: "W1", revealed: true, decision: "match", horse_number: 4, note: "" },
     { race_id: "P4", revealed: true, decision: "match", horse_number: 6, note: "" },
     { race_id: "R2", revealed: true, decision: "match", horse_number: 5, note: "" },
     { race_id: "R3", revealed: true, decision: "skip", horse_number: null, note: "「今回は見送る」を選んだ人がいるため見送り（資金は持ち越し）" },
