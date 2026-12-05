@@ -2,14 +2,14 @@
 //
 // - ログインした兄弟だけが使えます。
 // - レース当日の発走前だけ動きます。
-// - 前回取りに行ってから5分たっていなければ、JRAには取りに行きません。
+// - 前回取りに行ってから1分たっていなければ、JRAには取りに行きません。
 //
 // 登録のしかたはマニュアルを見てください。
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { DOMParser } from "jsr:@b-fuze/deno-dom";
 
 const JRA_ODDS = "https://www.jra.go.jp/JRADB/accessO.html";
-const COOLDOWN_MINUTES = 5;
+const COOLDOWN_MINUTES = 1;
 const CORS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
@@ -85,7 +85,7 @@ Deno.serve(async (req) => {
     if (new Date(race.post_time).getTime() <= Date.now()) return reply({ message: "発走時刻を過ぎたため更新しません" });
     if (!race.odds_cname) return reply({ message: "まだオッズが発表されていません" });
 
-    // 3. 5分ルール（取りに行く権利を1回だけ確保）
+    // 3. 1分ルール（取りに行く権利を1回だけ確保）
     const now = new Date();
     const limit = new Date(now.getTime() - COOLDOWN_MINUTES * 60e3).toISOString();
     const { data: claimed, error: claimErr } = await admin.from("races")
