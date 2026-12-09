@@ -24,7 +24,7 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: 接続先（config.js）を書き込む
         env:
           SUPABASE_URL: ${{ vars.SUPABASE_URL }}
@@ -33,9 +33,9 @@ jobs:
           cat > web/config.js <<EOF
           window.APP_CONFIG = { SUPABASE_URL: "${SUPABASE_URL}", SUPABASE_KEY: "${SUPABASE_KEY}" };
           EOF
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v4
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: web
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
