@@ -92,7 +92,7 @@ const T = {
   // おためし記念のハズレのあと、第2回挑戦を始めた例
   restarts: [{ id: 1, started_at: iso(N - 9 * 86400e3), initial_amount: 10000, reason: "bust", ended_amount: 0 }],
   bet_corrections: [], user_settings: [],
-  horses: [...horses("P4", true), ...horses("D1", true), ...horses("D2", true), ...horses("D3", false), ...horses("R1", true), ...horses("R2", true), ...horses("R3", true), ...horses("P3", true), ...horses("W1", true), ...horses("S1", true)],
+  horses: [...horses("P4", true), ...horses("D1", true), ...horses("D2", true), ...horses("D3", false), ...horses("R1", true), ...horses("R2", true), ...horses("R3", true), ...horses("P3", true), ...horses("W1", true), ...horses("S1", true), ...horses("P1", true), ...horses("P2", true)],
 };
 const RPC = {
   submission_status: () => races.flatMap((r) => T.players.map((p) => ({

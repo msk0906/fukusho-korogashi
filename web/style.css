@@ -492,3 +492,10 @@ button.linkbtn { border: none; background: none; padding: 8px 0 0; color: var(--
 .peek .horse { pointer-events: none; }
 .peek .horse input { visibility: hidden; }
 .wknote { margin: -2px 4px 4px; font-size: 12px; }
+
+/* 発表のカード：指名理由 ／ 転がしの記録：着順 */
+.pk { flex-wrap: wrap; }
+.pk-r { flex-basis: 100%; font-size: 12px; color: var(--muted); font-weight: 400; }
+.lg .fin { display: inline-block; font-size: 12px; font-weight: 700; padding: 1px 7px; border-radius: 5px; margin-left: 6px; vertical-align: 1px; }
+.lg .fin.in { background: var(--ok-bg); color: var(--ok); }
+.lg .fin.out { background: var(--gray-bg); color: var(--muted); }

@@ -2,7 +2,7 @@
 // index.html?demo で開くと検証用（デモ）。本番のデータベースにはつながらず、demo.js の見本データを使う
 const DEMO = new URLSearchParams(location.search).has("demo") || window.FORCE_DEMO === true;
 const { createClient } = DEMO
-  ? await import("./demo.js")
+  ? await import("./demo.js?v=20261210b")
   : await import("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm");
 
 const app = document.getElementById("app");
@@ -23,7 +23,7 @@ if (DEMO) {
   throw new Error("config missing");
 }
 const sb = createClient(cfg.SUPABASE_URL, cfg.SUPABASE_KEY);
-const fx = await import("./fx.js?v=20261205f");
+const fx = await import("./fx.js?v=20261210b");
 
 // ---------- 状態 ----------
 const S = {
@@ -107,6 +107,8 @@ function wakuOfRace(id, n) {
   if (h?.waku) return h.waku;
   const t3 = D().results?.find((x) => x.race_id === id)?.top3?.find((x) => x.number === n);
   if (t3?.waku) return t3.waku;
+  const bh = D().betHorses?.find((x) => x.race_id === id && x.number === n);   // 前のレース（出走馬を読み込んでいない）
+  if (bh?.waku) return bh.waku;
   const field = horsesOf(id).filter((x) => x.number != null).length;
   return field ? wakuOf(n, field) : null;
 }
@@ -228,7 +230,7 @@ async function loadAll() {
   // 購入した馬の名前（転がしの記録に使う。古いレースの分も読む。1回の件数に上限があるので分けて読む）
   const betIds = bets.filter((b) => b.status === "purchased").map((b) => b.race_id);
   const chunks = Array.from({ length: Math.ceil(betIds.length / 40) }, (_, i) => betIds.slice(i * 40, i * 40 + 40));
-  const betHorses = (await Promise.all(chunks.map((ids) => q(sb.from("horses").select("race_id,number,horse_name").in("race_id", ids))))).flat();
+  const betHorses = (await Promise.all(chunks.map((ids) => q(sb.from("horses").select("race_id,number,horse_name,waku").in("race_id", ids))))).flat();
   S.loadedAt = Date.now();
   S.data = { betHorses, corrections, settingsReady: mySettings !== null,
              my: { effects: true, season: true, start_tab: "auto", ...(mySettings?.[0] ?? {}) },
@@ -261,6 +263,7 @@ function fundTimeline() {
   for (const b of bets) {
     while (ci < rs.length && t(b.post_time) > t(rs[ci].started_at)) startNext();
     const ch = challenges[challenges.length - 1];
+    const fromTotal = rolling + savings;   // このレースの前の資金（グラフで「○円 → ○円」と出す）
     savings += b.fraction || 0;
     rolling = (b.payout ?? 0) + ((b.planned_amount ?? b.actual_amount) - b.actual_amount);
     const before = streak;
@@ -278,7 +281,7 @@ function fundTimeline() {
     if (rolling > ch.max) { ch.max = rolling; ch.maxAt = b.post_time; }
     if (total > best.total) best = { total, at: b.post_time };
     const race = D().races.find((x) => x.id === b.race_id);
-    points.push({ label: race ? `${md(race.post_time)} ${shortName(race.name)}` : "", total, kind: b.outcome });
+    points.push({ label: race ? `${md(race.post_time)} ${shortName(race.name)}` : "", from: fromTotal, total, kind: b.outcome });
   }
   while (ci < rs.length) startNext();
   D().bets.filter((b) => b.status === "purchased" && b.outcome === "pending").sort(byPost)
@@ -991,15 +994,15 @@ function fundChart() {
   if (pts.length < 2) return `<p class="muted">購入の記録がたまると、ここにグラフが出ます。</p>`;
   const goal = D().settings.goal_amount;
   const maxV = Math.max(...pts.map((p) => p.total), 1);
-  const showGoal = goal <= maxV * 1.6;          // 目標が遠すぎると線が潰れるので、近づいてから目標の線を出す
-  const top = Math.max(maxV, showGoal ? goal : 0) * 1.1;
-  const W = 320, H = 150, L = 36, R = 8, T = 16, B = 128;
+  // 下は0円、上は目標金額（ゴール）。半分のところに点線。目標を超えたときだけ上を広げる
+  const top = Math.max(goal, maxV * 1.05);
+  const W = 320, H = 160, L = 40, R = 8, T = 22, B = 140;
   const x = (i) => L + (i * (W - L - R)) / Math.max(pts.length - 1, 1);
   const y = (v) => B - (v / top) * (B - T);
   const line = pts.map((p, i) => `${x(i).toFixed(1)},${y(p.total).toFixed(1)}`).join(" ");
   const sel = S.chartSel != null && pts[S.chartSel] ? S.chartSel : pts.length - 1;
-  const mid = Math.round(top / 2 / 1000) * 1000;
-  const fmtK = (v) => (v >= 10000 ? `${(v / 10000).toFixed(v % 10000 ? 1 : 0)}万` : v.toLocaleString("ja-JP"));
+  const mid = goal / 2;
+  const fmtK = (v) => (v >= 10000 ? `${+(v / 10000).toFixed(1)}万` : v.toLocaleString("ja-JP"));
   const dots = pts.map((p, i) => {
     const c = p.kind === "miss" ? "var(--ng)" : p.kind === "start" ? "var(--muted)" : "var(--accent)";
     return `<circle cx="${x(i).toFixed(1)}" cy="${y(p.total).toFixed(1)}" r="${i === sel ? 5 : 3.2}" fill="${c}"></circle>
@@ -1007,16 +1010,17 @@ function fundChart() {
   }).join("");
   const p = pts[sel];
   return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="資金の推移">
-      ${showGoal ? `<line x1="${L}" y1="${y(goal)}" x2="${W - R}" y2="${y(goal)}" stroke="#ef9f27" stroke-dasharray="4 3"></line>
-        <text x="${W - R}" y="${y(goal) - 4}" text-anchor="end" font-size="10" fill="#ef9f27">目標 ${yen(goal)}</text>` : ""}
-      <line x1="${L}" y1="${B}" x2="${W - R}" y2="${B}" stroke="var(--line)"></line>
-      <line x1="${L}" y1="${y(mid)}" x2="${W - R}" y2="${y(mid)}" stroke="var(--line)" stroke-dasharray="2 3"></line>
-      <text x="${L - 4}" y="${B + 3}" text-anchor="end" font-size="10" fill="var(--muted)">0</text>
+      <line x1="${L}" y1="${y(goal)}" x2="${W - R}" y2="${y(goal)}" stroke="#ef9f27" stroke-width="1.5"></line>
+      <text x="${W - R}" y="${y(goal) - 5}" text-anchor="end" font-size="10" fill="#ef9f27">ゴール ${yen(goal)}</text>
+      <text x="${L - 4}" y="${y(goal) + 3}" text-anchor="end" font-size="10" fill="#ef9f27">${fmtK(goal)}</text>
+      <line x1="${L}" y1="${y(mid)}" x2="${W - R}" y2="${y(mid)}" stroke="var(--muted)" stroke-dasharray="3 3"></line>
       <text x="${L - 4}" y="${y(mid) + 3}" text-anchor="end" font-size="10" fill="var(--muted)">${fmtK(mid)}</text>
+      <line x1="${L}" y1="${B}" x2="${W - R}" y2="${B}" stroke="var(--muted)"></line>
+      <text x="${L - 4}" y="${B + 3}" text-anchor="end" font-size="10" fill="var(--muted)">0円</text>
       <polyline points="${line}" fill="none" stroke="var(--accent)" stroke-width="2"></polyline>
       ${dots}
     </svg>
-    <div class="chart-sel"><span>${esc(p.label)}</span><b>${yen(p.total)}</b></div>
+    <div class="chart-sel"><span>${esc(p.label)}</span><span>${p.from != null ? `${yen(p.from)} → ` : ""}<b>${yen(p.total)}</b></span></div>
     <p class="muted">点を押すと、そのときのレースと金額が出ます。赤い点はハズレ、灰色の点は挑戦の開始。</p>`;
 }
 
@@ -1170,7 +1174,7 @@ function resultCard(r) {
       if (!op || pl < op) mark += " 勝ち！";
     }
     const head = !pk ? "未提出" : n == null ? "見送る" : `${horseChip(r.id, n)}${pk.confident ? CONF_TAG : ""}`;
-    return `<div class="pk ${pl ? "in" : ""}"><span class="pick-h">${esc(p.display_name)}：${head}</span><span class="pk-m">${mark}</span></div>`;
+    return `<div class="pk ${pl ? "in" : ""}"><span class="pick-h">${esc(p.display_name)}：${head}</span><span class="pk-m">${mark}</span>${pk?.reason ? `<span class="pk-r">理由：${esc(pk.reason)}</span>` : ""}</div>`;
   }).join("");
   const replay = bought && ["hit", "miss", "refund"].includes(b.outcome)
     ? `<button class="replay" data-act="replay" data-id="${r.id}">▶ 結果の演出をもう一度見る</button>` : "";
@@ -1192,7 +1196,7 @@ function ledgerCard() {
   const { ledger, challenges, streak } = D().timeline;
   const row = ({ bet: b, koro }) => {
     const r = D().races.find((x) => x.id === b.race_id);
-    const name = D().betHorses.find((h) => h.race_id === b.race_id && h.number === b.horse_number)?.horse_name || horseName(b.race_id, b.horse_number) || "";
+    const fin = finishOf(b.race_id, b.horse_number);
     const [cls, to, note] = {
       hit: ["ok", yen(b.payout), `（${(b.payout / b.actual_amount).toFixed(1)}倍）`],
       miss: ["ng", yen(b.payout), "（ハズレ）"],
@@ -1201,7 +1205,7 @@ function ledgerCard() {
     return `<div class="lg">
       <div><span class="lg-k ${cls}">${koro ? `${koro}コロ目` : "返還"}</span> <span class="muted">${md(b.post_time)}</span>${b.entered_after ? ` <span class="badge warn">事後入力</span>` : ""}</div>
       <div>${r ? raceTitle(r) : ""}</div>
-      <div>${b.horse_number}番 ${esc(name)}</div>
+      <div>${horseChip(b.race_id, b.horse_number)}${fin ? `<span class="fin ${fin.top ? "in" : "out"}">${fin.label}</span>` : ""}</div>
       <div class="lg-y ${cls}"><span>${yen(b.actual_amount)} →</span><b>${to}</b>${note ? `<span>${note}</span>` : ""}</div>
     </div>`;
   };
@@ -1250,7 +1254,9 @@ function renderRecord() {
         <p class="error" id="cherr"></p>
         <button class="primary" data-act="startch" style="width:100%">第${chNo + 1}回挑戦を始める</button></div>` : "";
 
+  const HIST_FROM = "2026-11-01";   // 「これまでのレース」は11月以降だけ
   const hist = D().races
+    .filter((r) => r.race_date >= HIST_FROM)
     .filter((r) => (decisionOf(r.id)?.revealed && (announced(r.id) || decisionOf(r.id)?.decision === "excluded"))
       || (decisionOf(r.id)?.decision === "excluded" && t(r.deadline) < now()))
     .sort((a, b) => byPost(b, a));
