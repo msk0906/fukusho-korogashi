@@ -37,5 +37,17 @@ jobs:
       - uses: actions/upload-pages-artifact@v5
         with:
           path: web
-      - id: deployment
+      # アップロード直後は GitHub 側でファイルが見つからず失敗することがあるので、
+      # 失敗したら30秒待ってもう一度だけ公開する
+      - id: first
         uses: actions/deploy-pages@v5
+        continue-on-error: true
+      - name: 30秒待つ（1回目が失敗したときだけ）
+        if: steps.first.outcome == 'failure'
+        run: sleep 30
+      - id: retry
+        if: steps.first.outcome == 'failure'
+        uses: actions/deploy-pages@v5
+      - id: deployment
+        name: 公開先のURL
+        run: echo "page_url=${{ steps.first.outputs.page_url || steps.retry.outputs.page_url }}" >> "$GITHUB_OUTPUT"
