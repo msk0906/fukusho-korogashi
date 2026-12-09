@@ -2,7 +2,7 @@
 // index.html?demo で開くと検証用（デモ）。本番のデータベースにはつながらず、demo.js の見本データを使う
 const DEMO = new URLSearchParams(location.search).has("demo") || window.FORCE_DEMO === true;
 const { createClient } = DEMO
-  ? await import("./demo.js?v=20261210b")
+  ? await import("./demo.js?v=20261210c")
   : await import("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm");
 
 const app = document.getElementById("app");
@@ -23,7 +23,7 @@ if (DEMO) {
   throw new Error("config missing");
 }
 const sb = createClient(cfg.SUPABASE_URL, cfg.SUPABASE_KEY);
-const fx = await import("./fx.js?v=20261210b");
+const fx = await import("./fx.js?v=20261210c");
 
 // ---------- 状態 ----------
 const S = {
